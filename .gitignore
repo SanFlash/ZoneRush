@@ -6,3 +6,7 @@ out
 .vercel
 .DS_Store
 *.log
+# Local SQLite database files
+data/*.sqlite
+data/*.sqlite-shm
+data/*.sqlite-wal
