@@ -1,62 +1,291 @@
 "use client";
-import { useEffect, useState } from "react";
-import { Activity, ArrowUpRight, Camera, Check, ChevronRight, Compass, Crosshair, Crown, Gamepad2, MapPin, Menu, Minus, Plus, Radio, Shield, ShieldCheck, Signal, Sparkles, Target, Users, X, Zap } from "lucide-react";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  Activity, ArrowUpRight, Camera, Check, ChevronRight, Compass, Crosshair,
+  Crown, Gamepad2, LogOut, MapPin, Menu, Radio, Shield, ShieldCheck,
+  Signal, Sparkles, Users, X, Zap, Copy
+} from "lucide-react";
+import type { Session } from "@supabase/supabase-js";
+import MapView from "@/components/MapView";
+import { getSupabaseBrowserClient } from "@/lib/supabase";
 
 type Mode = "SOLO" | "DUO" | "SQUAD" | "TEAM";
-type Modal = null | "match" | "practice" | "camera" | "location" | "create";
-const modeInfo: {id:Mode;name:string;desc:string;players:string;icon:typeof Users}[] = [
-  {id:"SOLO",name:"SOLO",desc:"Every player for themselves",players:"1 PLAYER",icon:Crosshair},
-  {id:"DUO",name:"DUO",desc:"Pair up. Stay in sync.",players:"2 PLAYERS",icon:Users},
-  {id:"SQUAD",name:"SQUAD",desc:"Your crew. Your territory.",players:"4 PLAYERS",icon:Shield},
-  {id:"TEAM",name:"TEAM CLASH",desc:"Compete as a united team",players:"5+ PLAYERS",icon:Zap}
+type Modal = null | "match" | "practice" | "camera" | "location" | "create" | "account" | "room" | "join";
+type Coordinates = { lat: number; lng: number };
+const modeInfo: { id: Mode; name: string; desc: string; players: string; icon: typeof Users }[] = [
+  { id: "SOLO", name: "SOLO", desc: "Every player for themselves", players: "1 PLAYER", icon: Crosshair },
+  { id: "DUO", name: "DUO", desc: "Pair up. Stay in sync.", players: "2 PLAYERS", icon: Users },
+  { id: "SQUAD", name: "SQUAD", desc: "Your crew. Your territory.", players: "4 PLAYERS", icon: Shield },
+  { id: "TEAM", name: "TEAM CLASH", desc: "Compete as a united team", players: "5+ PLAYERS", icon: Zap }
 ];
-function Logo(){return <div className="brand"><div className="brand-mark"><svg width="25" height="25" viewBox="0 0 32 32" fill="none" aria-label="ZoneRush mark"><path d="M16 2.8 27.5 9.4v13.2L16 29.2 4.5 22.6V9.4L16 2.8Z" stroke="#73F7D4" strokeWidth="1.6"/><path d="M9 10.2h14L10 21.8h13" stroke="#73F7D4" strokeWidth="2.4" strokeLinecap="square"/><circle cx="16" cy="16" r="2.2" fill="#73F7D4"/></svg></div><div><div className="brand-name">ZONE<span>RUSH</span></div><div className="brand-tag">OWN THE ZONE</div></div></div>}
-export default function Home(){
- const [mode,setMode]=useState<Mode>("SQUAD");
- const [modal,setModal]=useState<Modal>(null);
- const [toast,setToast]=useState("");
- const [location,setLocation]=useState("LOCATION NOT SET");
- const [coords,setCoords]=useState<{lat:number;lng:number}|null>(null);
- const [radius,setRadius]=useState(500);
- const [players,setPlayers]=useState(24);
- const [cam,setCam]=useState(false);
- const [stream,setStream]=useState<MediaStream|null>(null);
- const [seconds,setSeconds]=useState(180);
- useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(""),2800);return()=>clearTimeout(t)},[toast]);
- useEffect(()=>{if(!cam||!stream)return;const el=document.getElementById("camera-video") as HTMLVideoElement|null;if(el)el.srcObject=stream},[cam,stream]);
- useEffect(()=>()=>{stream?.getTracks().forEach(t=>t.stop())},[stream]);
- const notify=(s:string)=>setToast(s);
- const getLocation=()=>{if(!navigator.geolocation){notify("Location is not supported on this device.");return}navigator.geolocation.getCurrentPosition(pos=>{setCoords({lat:pos.coords.latitude,lng:pos.coords.longitude});setLocation("GPS LOCATION ACQUIRED");setModal(null);notify("Arena location acquired.")},()=>notify("Location permission denied or unavailable."),{enableHighAccuracy:true,timeout:10000})};
- const openCamera=async()=>{try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"},audio:false});setStream(s);setCam(true);setModal("camera")}catch{notify("Camera permission unavailable. Use HTTPS on a supported device.")}};
- const closeCamera=()=>{stream?.getTracks().forEach(t=>t.stop());setStream(null);setCam(false);setModal(null)};
- const startMatch=()=>{setModal(null);notify(mode+" lobby created — multiplayer backend setup required.");};
- const openPractice=()=>setModal("practice");
- const adjustRadius=(n:number)=>setRadius(v=>Math.min(2000,Math.max(100,v+n)));
- return <main className="shell">
-  <header className="topbar"><Logo/><div className="top-actions"><div className="subtle" style={{display:"flex",alignItems:"center",gap:6}}><span style={{width:6,height:6,borderRadius:9,background:"#73f7d4",display:"inline-block"}}/> ONLINE</div><button className="icon-btn" aria-label="Open menu" onClick={()=>notify("More settings coming in the next build.")}><Menu size={17}/></button><button className="profile-btn" onClick={()=>notify("Player profile is ready for account integration.")}><span className="avatar">ZR</span><span>PLAYER</span><ChevronRight size={13}/></button></div></header>
-  <section className="hero"><div><div className="eyebrow">REAL WORLD. NEW RULES.</div><h1>THE ZONE IS <span>YOURS.</span></h1><p>Step into your arena. Tag virtual rivals. Be the last one in the zone.</p></div><div className="rank-chip"><Crown size={18} color="#73f7d4"/><div><small>YOUR RANK</small><strong>ROOKIE <span style={{color:"#73f7d4"}}>I</span></strong></div></div></section>
-  <section className="content-grid">
-   <div className="panel"><div className="panel-head"><div><div className="panel-title">YOUR ARENA</div><div className="subtle" style={{marginTop:3}}>{location}</div></div><button className="secondary-btn" onClick={()=>setModal("location")}><MapPin size={12} style={{display:"inline",verticalAlign:"-2px",marginRight:5}}/>SET LOCATION</button></div>
-    <div className="map-wrap"><div className="map-art"><div className="road one"/><div className="road two"/><div className="road three"/><div className="safe-ring"/><div className="you-pin"/><div className="player-pin p1"/><div className="player-pin p2"/><div className="player-pin p3"/><span className="map-label area">ZONE RUSH // ARENA PREVIEW</span><span className="map-label zone">SAFE ZONE ACTIVE</span><div className="map-controls"><button onClick={()=>adjustRadius(100)} aria-label="Increase arena"> <Plus size={14}/></button><button onClick={()=>adjustRadius(-100)} aria-label="Decrease arena"><Minus size={14}/></button></div><div className="map-bottom"><Signal size={12} style={{display:"inline",verticalAlign:"-2px",marginRight:5,color:"#73f7d4"}}/>{coords?coords.lat.toFixed(4)+", "+coords.lng.toFixed(4):"DEMO MAP • "+radius+"M RADIUS"}</div></div></div>
-    <div className="stats-row"><div className="stat"><span>ARENA RADIUS</span><strong>{radius}<em> m</em></strong></div><div className="stat"><span>PLAYERS NEARBY</span><strong>{players}<em> online*</em></strong></div><div className="stat"><span>ZONE STATUS</span><strong style={{color:"#73f7d4"}}>ACTIVE</strong></div></div>
-   </div>
-   <div className="right-stack">
-    <div className="panel"><div className="panel-head"><div><div className="panel-title">SELECT YOUR MODE</div><div className="subtle" style={{marginTop:3}}>Choose how you enter the zone</div></div><Gamepad2 color="#73f7d4" size={19}/></div><div className="mode-list">{modeInfo.map(m=>{const Icon=m.icon;return <button key={m.id} className={`mode ${mode===m.id?"active":""}`} onClick={()=>setMode(m.id)}><span className="mode-icon"><Icon size={19}/></span><span><strong>{m.name}</strong><small>{m.desc}</small></span><span className="check">{mode===m.id?<Check size={17}/>:<span className="subtle">{m.players}</span>}</span></button>})}</div><button className="primary-btn" onClick={()=>setModal("match")}>ENTER THE ZONE <ArrowUpRight size={15} style={{display:"inline",verticalAlign:"-3px",marginLeft:6}}/></button></div>
-    <div className="panel"><div className="panel-head"><div className="panel-title">TRAINING GROUNDS</div><span className="eyebrow" style={{fontSize:8}}>ALWAYS OPEN</span></div><div className="zone-info"><div className="zone-orb">∞</div><div><strong>NO PLAYERS? NO PROBLEM.</strong><p>Master your aim, learn the zone and sharpen your timing in solo practice.</p></div></div><button className="primary-btn" style={{background:"transparent",border:"1px solid rgba(115,247,212,.38)",color:"#9df8e1",boxShadow:"none"}} onClick={openPractice}>START PRACTICE <ChevronRight size={14} style={{display:"inline",verticalAlign:"-3px"}}/></button></div>
-   </div>
-  </section>
-  <section className="lower-grid">
-   <div className="panel"><div className="panel-head"><div><div className="panel-title">QUICK ACCESS</div><div className="subtle" style={{marginTop:3}}>Gear up before you drop in</div></div><Sparkles color="#73f7d4" size={17}/></div><div className="quick-actions"><button className="quick-card" onClick={()=>setModal("location")}><Compass size={19}/><strong>FIND ARENA</strong><small>Use your GPS position</small></button><button className="quick-card" onClick={()=>setModal("create")}><Users size={19}/><strong>CREATE ROOM</strong><small>Invite your crew</small></button><button className="quick-card" onClick={openCamera}><Camera size={19}/><strong>CAMERA TEST</strong><small>Check device access</small></button></div></div>
-   <div className="panel"><div className="panel-head"><div><div className="panel-title">ZONE INTEL</div><div className="subtle" style={{marginTop:3}}>Know the rules. Own the match.</div></div><Radio color="#73f7d4" size={18}/></div><div className="zone-info"><div className="zone-orb"><Activity size={25}/></div><div><strong>THE SAFE ZONE SHRINKS.</strong><p>Stay inside the glowing boundary. Every phase tightens the arena. Your match state stays synced to the server in a full deployment.</p></div></div></div>
-  </section>
-  <footer className="footer"><span>© 2026 ZONERUSH • PLAY SMART. PLAY SAFE.</span><span>GPS + AR TAGGING EXPERIENCE <ShieldCheck size={11} style={{display:"inline",verticalAlign:"-2px",marginLeft:4}}/></span></footer>
-  {modal&&<div className="modal-backdrop" onClick={()=>modal==="camera"?closeCamera():setModal(null)}><div className="modal" onClick={e=>e.stopPropagation()}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}><div className="eyebrow">ZONERUSH // {modal.toUpperCase()}</div><button className="icon-btn" onClick={()=>modal==="camera"?closeCamera():setModal(null)}><X size={16}/></button></div>
-   {modal==="location"&&<><h2>SET YOUR ARENA</h2><p>Use your current device location to centre a nearby play area. Location is only requested when you choose this action.</p><label className="subtle">ARENA RADIUS</label><select className="field" value={radius} onChange={e=>setRadius(Number(e.target.value))}>{[100,250,500,1000,2000].map(v=><option key={v} value={v}>{v>=1000?v/1000+" km":v+" metres"}</option>)}</select><div className="modal-actions"><button className="secondary-btn" onClick={()=>setModal(null)}>CANCEL</button><button className="primary-btn" style={{margin:0}} onClick={getLocation}>USE MY LOCATION</button></div></>}
-   {modal==="match"&&<><h2>READY TO DROP IN?</h2><p>You selected <b style={{color:"#73f7d4"}}>{mode}</b>. Create a room and invite players. Real public matchmaking and server-validated matches activate after backend configuration.</p><div className="stat"><span>ARENA</span><strong>{radius}m <em>radius</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={()=>setModal(null)}>BACK</button><button className="primary-btn" style={{margin:0}} onClick={startMatch}>CREATE LOBBY</button></div></>}
-   {modal==="create"&&<><h2>CREATE A PRIVATE ROOM</h2><p>Set up a private lobby for friends. Room creation is shown as a UI flow until the multiplayer service is connected.</p><label className="subtle">ROOM NAME</label><input className="field" defaultValue="Friday Zone Run" /><label className="subtle">MAX PLAYERS</label><select className="field" defaultValue="8"><option value="4">4 players</option><option value="8">8 players</option><option value="16">16 players</option></select><div className="modal-actions"><button className="secondary-btn" onClick={()=>setModal(null)}>CANCEL</button><button className="primary-btn" style={{margin:0}} onClick={()=>{setModal(null);notify("Room setup saved locally. Connect Supabase for invites.")}}>CONTINUE</button></div></>}
-   {modal==="practice"&&<><h2>TRAINING GROUNDS</h2><p>Practice is a standalone training UI with no location or other players required. Camera-based virtual targets are the next gameplay integration.</p><div className="stat"><span>TRAINING DRILL</span><strong>VIRTUAL TARGETS <em>• beginner</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={()=>setModal(null)}>CLOSE</button><button className="primary-btn" style={{margin:0}} onClick={()=>{setModal(null);notify("Practice session started — target simulation is a prototype.")}}>START DRILL</button></div></>}
-   {modal==="camera"&&<><h2>CAMERA CALIBRATION</h2><p>Camera preview is local to this device. ZoneRush does not record or upload camera footage.</p><div className="camera-preview">{cam?<video id="camera-video" autoPlay playsInline muted style={{position:"absolute",inset:0,width:"100%",height:"100%",objectFit:"cover"}}/>:<Crosshair color="#73f7d4" size={28}/>}</div><div className="modal-actions"><button className="secondary-btn" onClick={closeCamera}>CLOSE CAMERA</button><button className="primary-btn" style={{margin:0}} onClick={()=>notify("Camera is active. AR avatar tracking is not yet connected.")}>CAMERA READY</button></div></>}
-  </div></div>}
-  {toast&&<div className="toast">{toast}</div>}
- </main>;
+
+function Logo() {
+  return <div className="brand"><div className="brand-mark"><svg width="25" height="25" viewBox="0 0 32 32" fill="none" aria-label="ZoneRush mark"><path d="M16 2.8 27.5 9.4v13.2L16 29.2 4.5 22.6V9.4L16 2.8Z" stroke="#73F7D4" strokeWidth="1.6"/><path d="M9 10.2h14L10 21.8h13" stroke="#73F7D4" strokeWidth="2.4" strokeLinecap="square"/><circle cx="16" cy="16" r="2.2" fill="#73F7D4"/></svg></div><div><div className="brand-name">ZONE<span>RUSH</span></div><div className="brand-tag">OWN THE ZONE</div></div></div>;
+}
+
+export default function Home() {
+  const supabase = useMemo(() => getSupabaseBrowserClient(), []);
+  const [mode, setMode] = useState<Mode>("SQUAD");
+  const [modal, setModal] = useState<Modal>(null);
+  const [toast, setToast] = useState("");
+  const [locationLabel, setLocationLabel] = useState("LOCATION NOT SET");
+  const [coords, setCoords] = useState<Coordinates | null>(null);
+  const [radius, setRadius] = useState(500);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
+  const [roomName, setRoomName] = useState("ZoneRush Room");
+  const [joinCode, setJoinCode] = useState("");
+  const [roomId, setRoomId] = useState<string | null>(null);
+  const [roomCode, setRoomCode] = useState("");
+  const [roomMembers, setRoomMembers] = useState(1);
+  const [matchId, setMatchId] = useState<string | null>(null);
+  const [roomStatus, setRoomStatus] = useState<"waiting" | "active">("waiting");
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 2800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
+    return () => data.subscription.unsubscribe();
+  }, [supabase]);
+
+  useEffect(() => {
+    if (!supabase || !roomId) return;
+    const refreshCount = async () => {
+      const { count } = await supabase.from("room_members").select("*", { count: "exact", head: true }).eq("room_id", roomId);
+      if (typeof count === "number") setRoomMembers(count);
+    };
+    void refreshCount();
+    const channel = supabase.channel("room-members-" + roomId)
+      .on("postgres_changes", { event: "*", schema: "public", table: "room_members", filter: "room_id=eq." + roomId }, () => void refreshCount())
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [supabase, roomId]);
+
+  useEffect(() => {
+    const video = document.getElementById("camera-video") as HTMLVideoElement | null;
+    if (video && stream) video.srcObject = stream;
+  }, [stream, modal]);
+
+  useEffect(() => () => stream?.getTracks().forEach(track => track.stop()), [stream]);
+
+  const notify = (message: string) => setToast(message);
+
+  const getLocation = () => {
+    if (!navigator.geolocation) {
+      notify("Location is not supported on this device.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
+        setLocationLabel("GPS LOCATION ACQUIRED");
+        setModal(null);
+        notify("Arena location acquired. The map is centred on your device.");
+      },
+      () => notify("Location permission denied or unavailable. Allow location access and retry."),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
+    );
+  };
+
+  const openCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      notify("Camera access requires HTTPS and a supported browser.");
+      return;
+    }
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      setStream(nextStream);
+      setModal("camera");
+    } catch {
+      notify("Camera permission unavailable. Check browser permissions.");
+    }
+  };
+
+  const closeCamera = () => {
+    stream?.getTracks().forEach(track => track.stop());
+    setStream(null);
+    setModal(null);
+  };
+
+  const createRoom = async () => {
+    if (!supabase) {
+      setAuthNotice("Add your Supabase URL and anon key, then apply the SQL migration before creating rooms.");
+      setModal("account");
+      return;
+    }
+    if (!session) {
+      setAuthNotice("Sign in or create an account to host a room.");
+      setModal("account");
+      return;
+    }
+    if (!coords) {
+      setAuthNotice("Set your GPS arena before creating a location-based room.");
+      setModal("location");
+      return;
+    }
+    const maxPlayers = mode === "SOLO" ? 16 : mode === "DUO" ? 16 : 32;
+    const { data, error } = await supabase.rpc("create_game_room", {
+      p_room_name: roomName,
+      p_game_mode: mode,
+      p_max_players: maxPlayers,
+      p_center_lat: coords.lat,
+      p_center_lng: coords.lng,
+      p_arena_radius_m: radius
+    });
+    if (error) {
+      notify(error.message);
+      return;
+    }
+    setRoomId(data.room_id);
+    setRoomCode(data.room_code);
+    setRoomMembers(1);
+    setRoomStatus("waiting");
+    setMatchId(null);
+    setModal("room");
+  };
+
+  const joinRoom = async () => {
+    if (!supabase || !session) {
+      setAuthNotice("Sign in to join a private room.");
+      setModal("account");
+      return;
+    }
+    const { data, error } = await supabase.rpc("join_game_room", { p_room_code: joinCode.trim().toUpperCase() });
+    if (error) {
+      notify(error.message);
+      return;
+    }
+    setRoomId(data.room_id);
+    setRoomCode(data.room_code);
+    setRoomStatus(data.status === "active" ? "active" : "waiting");
+    setModal("room");
+  };
+
+  const startMatch = async () => {
+    if (!supabase || !roomId) return;
+    const { data, error } = await supabase.rpc("start_room_match", { p_room_id: roomId });
+    if (error) {
+      notify(error.message);
+      return;
+    }
+    setMatchId(data.match_id);
+    setRoomStatus("active");
+    notify("Match started. Zone state is now controlled by the database.");
+  };
+
+  const signIn = async () => {
+    if (!supabase) {
+      setAuthNotice("Supabase is not configured yet. Follow the setup instructions in README.md.");
+      return;
+    }
+    if (!email.trim() || password.length < 8) {
+      setAuthNotice("Enter a valid email and a password of at least 8 characters.");
+      return;
+    }
+    const result = authMode === "signup"
+      ? await supabase.auth.signUp({ email: email.trim(), password })
+      : await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (result.error) {
+      setAuthNotice(result.error.message);
+      return;
+    }
+    if (authMode === "signup" && !result.data.session) {
+      setAuthNotice("Account created. Check your email to confirm, then sign in.");
+      return;
+    }
+    setSession(result.data.session);
+    setAuthNotice("You're signed in.");
+    notify("Welcome to ZoneRush.");
+  };
+
+  const signOut = async () => {
+    await supabase?.auth.signOut();
+    setSession(null);
+    setModal(null);
+    notify("Signed out.");
+  };
+
+  const adjustRadius = (amount: number) => setRadius(value => Math.min(2000, Math.max(100, value + amount)));
+
+  return <main className="shell">
+    <header className="topbar">
+      <Logo />
+      <div className="top-actions">
+        <div className="subtle" style={{ display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 6, height: 6, borderRadius: 9, background: "#73f7d4", display: "inline-block" }} /> {session ? "ACCOUNT READY" : "GUEST MODE"}</div>
+        <button className="icon-btn" aria-label="Join room" onClick={() => setModal("join")}><Users size={16} /></button>
+        <button className="profile-btn" onClick={() => setModal("account")}><span className="avatar">{session?.user.email?.slice(0, 2).toUpperCase() || "ZR"}</span><span>{session ? "ACCOUNT" : "SIGN IN"}</span><ChevronRight size={13} /></button>
+      </div>
+    </header>
+
+    <section className="hero">
+      <div><div className="eyebrow">REAL WORLD. NEW RULES.</div><h1>THE ZONE IS <span>YOURS.</span></h1><p>Step into your arena. Tag virtual rivals. Be the last one in the zone.</p></div>
+      <div className="rank-chip"><Crown size={18} color="#73f7d4" /><div><small>YOUR RANK</small><strong>ROOKIE <span style={{ color: "#73f7d4" }}>I</span></strong></div></div>
+    </section>
+
+    <section className="content-grid">
+      <div className="panel">
+        <div className="panel-head"><div><div className="panel-title">YOUR ARENA</div><div className="subtle" style={{ marginTop: 3 }}>{locationLabel}</div></div><button className="secondary-btn" onClick={() => setModal("location")}><MapPin size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />SET LOCATION</button></div>
+        <div className="map-wrap"><MapView center={coords} radius={radius} /></div>
+        <div className="stats-row">
+          <div className="stat"><span>ARENA RADIUS</span><strong>{radius}<em> m</em></strong></div>
+          <div className="stat"><span>ROOM MEMBERS</span><strong>{roomId ? roomMembers : "—"}<em>{roomId ? " joined" : " no room"}</em></strong></div>
+          <div className="stat"><span>ZONE STATUS</span><strong style={{ color: "#73f7d4" }}>{roomStatus === "active" ? "LIVE" : "READY"}</strong></div>
+        </div>
+      </div>
+
+      <div className="right-stack">
+        <div className="panel">
+          <div className="panel-head"><div><div className="panel-title">SELECT YOUR MODE</div><div className="subtle" style={{ marginTop: 3 }}>Choose how you enter the zone</div></div><Gamepad2 color="#73f7d4" size={19} /></div>
+          <div className="mode-list">{modeInfo.map(item => { const Icon = item.icon; return <button key={item.id} className={`mode ${mode === item.id ? "active" : ""}`} onClick={() => setMode(item.id)}><span className="mode-icon"><Icon size={19} /></span><span><strong>{item.name}</strong><small>{item.desc}</small></span><span className="check">{mode === item.id ? <Check size={17} /> : <span className="subtle">{item.players}</span>}</span></button>; })}</div>
+          <button className="primary-btn" onClick={() => { setRoomName("ZoneRush " + mode); setModal("match"); }}>ENTER THE ZONE <ArrowUpRight size={15} style={{ display: "inline", verticalAlign: "-3px", marginLeft: 6 }} /></button>
+        </div>
+        <div className="panel">
+          <div className="panel-head"><div className="panel-title">TRAINING GROUNDS</div><span className="eyebrow" style={{ fontSize: 8 }}>ALWAYS OPEN</span></div>
+          <div className="zone-info"><div className="zone-orb">∞</div><div><strong>NO PLAYERS? NO PROBLEM.</strong><p>Master your aim, learn the zone and sharpen your timing in solo practice.</p></div></div>
+          <button className="primary-btn" style={{ background: "transparent", border: "1px solid rgba(115,247,212,.38)", color: "#9df8e1", boxShadow: "none" }} onClick={() => setModal("practice")}>START PRACTICE <ChevronRight size={14} style={{ display: "inline", verticalAlign: "-3px" }} /></button>
+        </div>
+      </div>
+    </section>
+
+    <section className="lower-grid">
+      <div className="panel"><div className="panel-head"><div><div className="panel-title">QUICK ACCESS</div><div className="subtle" style={{ marginTop: 3 }}>Gear up before you drop in</div></div><Sparkles color="#73f7d4" size={17} /></div><div className="quick-actions">
+        <button className="quick-card" onClick={() => setModal("location")}><Compass size={19} /><strong>FIND ARENA</strong><small>Use your GPS position</small></button>
+        <button className="quick-card" onClick={() => { setRoomName("Private ZoneRush Room"); setModal("create"); }}><Users size={19} /><strong>CREATE ROOM</strong><small>Invite your crew</small></button>
+        <button className="quick-card" onClick={openCamera}><Camera size={19} /><strong>CAMERA TEST</strong><small>Check device access</small></button>
+      </div></div>
+      <div className="panel"><div className="panel-head"><div><div className="panel-title">ZONE INTEL</div><div className="subtle" style={{ marginTop: 3 }}>Know the rules. Own the match.</div></div><Radio color="#73f7d4" size={18} /></div><div className="zone-info"><div className="zone-orb"><Activity size={25} /></div><div><strong>THE SAFE ZONE SHRINKS.</strong><p>Zone timing is calculated from the server match clock. The map shows a preview until a match is started.</p></div></div></div>
+    </section>
+
+    <footer className="footer"><span>© 2026 ZONERUSH • PLAY SMART. PLAY SAFE.</span><span>GPS + AR TAGGING EXPERIENCE <ShieldCheck size={11} style={{ display: "inline", verticalAlign: "-2px", marginLeft: 4 }} /></span></footer>
+
+    {modal && <div className="modal-backdrop" onClick={() => modal === "camera" ? closeCamera() : setModal(null)}><div className="modal" onClick={event => event.stopPropagation()}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><div className="eyebrow">ZONERUSH // {modal.toUpperCase()}</div><button className="icon-btn" onClick={() => modal === "camera" ? closeCamera() : setModal(null)} aria-label="Close"><X size={16} /></button></div>
+
+      {modal === "location" && <><h2>SET YOUR ARENA</h2><p>Use your device GPS to centre a real map arena. Location is requested only when you choose this action.</p><label className="subtle">ARENA RADIUS</label><select className="field" value={radius} onChange={event => setRadius(Number(event.target.value))}>{[100, 250, 500, 1000, 2000].map(value => <option key={value} value={value}>{value >= 1000 ? value / 1000 + " km" : value + " metres"}</option>)}</select><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CANCEL</button><button className="primary-btn" style={{ margin: 0 }} onClick={getLocation}>USE MY LOCATION</button></div></>}
+
+      {modal === "match" && <><h2>READY TO DROP IN?</h2><p>You selected <b style={{ color: "#73f7d4" }}>{mode}</b>. Create a room for your players. Room creation requires a signed-in account, GPS arena and configured Supabase project.</p><div className="stat"><span>ARENA</span><strong>{radius}m <em>radius</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>BACK</button><button className="primary-btn" style={{ margin: 0 }} onClick={createRoom}>CREATE LOBBY</button></div></>}
+
+      {(modal === "create" || modal === "join") && <><h2>{modal === "create" ? "CREATE A PRIVATE ROOM" : "JOIN A ROOM"}</h2><p>{modal === "create" ? "Create an invite-only room. Your room code will be shared with your squad." : "Enter the room code shared by your host."}</p>{modal === "create" ? <><label className="subtle">ROOM NAME</label><input className="field" value={roomName} onChange={event => setRoomName(event.target.value)} maxLength={48} /><label className="subtle">GAME MODE</label><select className="field" value={mode} onChange={event => setMode(event.target.value as Mode)}>{modeInfo.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></> : <><label className="subtle">ROOM CODE</label><input className="field" value={joinCode} onChange={event => setJoinCode(event.target.value.toUpperCase())} maxLength={6} placeholder="E.G. A1B2C3" /></>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CANCEL</button><button className="primary-btn" style={{ margin: 0 }} onClick={modal === "create" ? createRoom : joinRoom}>{modal === "create" ? "CREATE ROOM" : "JOIN ROOM"}</button></div></>}
+
+      {modal === "account" && <><h2>{session ? "ACCOUNT CONNECTED" : authMode === "signin" ? "WELCOME BACK" : "CREATE YOUR ACCOUNT"}</h2>{session ? <><p>Signed in as <b style={{ color: "#73f7d4" }}>{session.user.email}</b>.</p><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button><button className="primary-btn" style={{ margin: 0 }} onClick={signOut}><LogOut size={14} style={{ display: "inline", verticalAlign: "-2px" }} /> SIGN OUT</button></div></> : <><p>Use your ZoneRush account to host rooms and join private matches.</p><label className="subtle">EMAIL ADDRESS</label><input className="field" type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" /><label className="subtle">PASSWORD</label><input className="field" type="password" autoComplete={authMode === "signin" ? "current-password" : "new-password"} value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" />{authNotice && <p role="status" style={{ color: "#9df8e1" }}>{authNotice}</p>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}>{authMode === "signin" ? "CREATE ACCOUNT" : "I HAVE AN ACCOUNT"}</button><button className="primary-btn" style={{ margin: 0 }} onClick={signIn}>{authMode === "signin" ? "SIGN IN" : "SIGN UP"}</button></div></>}</>}
+
+      {modal === "room" && <><h2>{roomStatus === "active" ? "MATCH IS LIVE" : "YOUR ROOM IS READY"}</h2><p>Share this private room code with your squad. Only authenticated room members can see the room and its membership.</p><div className="room-code">{roomCode}<button className="secondary-btn" onClick={() => { void navigator.clipboard?.writeText(roomCode); notify("Room code copied."); }}><Copy size={13} /></button></div><div className="stat"><span>PLAYERS JOINED</span><strong>{roomMembers}<em> / room limit</em></strong></div>{matchId && <p>Match ID: <code>{matchId.slice(0, 8)}</code></p>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button>{roomStatus === "waiting" && <button className="primary-btn" style={{ margin: 0 }} onClick={startMatch}>START MATCH</button>}</div><p className="subtle">A match requires at least two players. GPS updates and virtual tagging become available after the match starts.</p></>}
+
+      {modal === "practice" && <><h2>TRAINING GROUNDS</h2><p>Practice is separate from live GPS matchmaking. You can test your device camera and learn the virtual tagging interface without other players.</p><div className="stat"><span>TRAINING DRILL</span><strong>CAMERA + RETICLE <em>• local preview</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button><button className="primary-btn" style={{ margin: 0 }} onClick={openCamera}>TEST CAMERA</button></div></>}
+
+      {modal === "camera" && <><h2>CAMERA CALIBRATION</h2><p>Camera preview stays on this device. ZoneRush does not record or upload camera footage.</p><div className="camera-preview">{stream && <video id="camera-video" autoPlay playsInline muted style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}</div><div className="modal-actions"><button className="secondary-btn" onClick={closeCamera}>CLOSE CAMERA</button><button className="primary-btn" style={{ margin: 0 }} onClick={() => notify("Camera preview is active. AR avatar tracking is a separate implementation step.")}>CAMERA READY</button></div></>}
+    </div></div>}
+    {toast && <div className="toast" role="status">{toast}</div>}
+  </main>;
 }
