@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from "maplibre-gl";
 
 type Coordinates = { lat: number; lng: number } | null;
-type Props = { center: Coordinates; radius: number };
+type Props = { center: Coordinates; radius: number; safeRadius?: number };
 
 function circleFeature(lng: number, lat: number, radiusMeters: number) {
   const points: [number, number][] = [];
@@ -33,7 +33,7 @@ function circleFeature(lng: number, lat: number, radiusMeters: number) {
   };
 }
 
-export default function MapView({ center, radius }: Props) {
+export default function MapView({ center, radius, safeRadius }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const hasCenteredOnUser = useRef(false);
@@ -72,7 +72,7 @@ export default function MapView({ center, radius }: Props) {
 
       map.addSource("safe-area", {
         type: "geojson",
-        data: circleFeature(lng, lat, radius * 0.58)
+        data: circleFeature(lng, lat, safeRadius ?? radius * 0.58)
       });
       map.addLayer({
         id: "safe-fill",
@@ -130,7 +130,7 @@ export default function MapView({ center, radius }: Props) {
     const safe = map.getSource("safe-area") as GeoJSONSource | undefined;
     const player = map.getSource("player-position") as GeoJSONSource | undefined;
     arena?.setData(circleFeature(lng, lat, radius));
-    safe?.setData(circleFeature(lng, lat, radius * 0.58));
+    safe?.setData(circleFeature(lng, lat, safeRadius ?? radius * 0.58));
     player?.setData({
       type: "FeatureCollection",
       features: center ? [{
@@ -145,7 +145,7 @@ export default function MapView({ center, radius }: Props) {
     } else if (center) {
       map.easeTo({ center: [center.lng, center.lat], duration: 500 });
     }
-  }, [center, radius]);
+  }, [center, radius, safeRadius]);
 
   return (
     <div className="maplibre-frame">
