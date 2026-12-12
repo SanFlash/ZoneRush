@@ -92,7 +92,7 @@ language sql
 stable
 security definer
 set search_path = public
-as $ select exists (select 1 from public.room_members rm where rm.room_id = p_room_id and rm.user_id = auth.uid()) $;
+as $$ select exists (select 1 from public.room_members rm where rm.room_id = p_room_id and rm.user_id = auth.uid()) $$;
 
 create or replace function public.is_match_player(p_match_id uuid)
 returns boolean
@@ -100,7 +100,7 @@ language sql
 stable
 security definer
 set search_path = public
-as $ select exists (select 1 from public.match_players mp where mp.match_id = p_match_id and mp.user_id = auth.uid()) $;
+as $$ select exists (select 1 from public.match_players mp where mp.match_id = p_match_id and mp.user_id = auth.uid()) $$;
 
 grant execute on function public.is_room_member(uuid) to authenticated;
 grant execute on function public.is_match_player(uuid) to authenticated;
