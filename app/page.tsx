@@ -252,7 +252,10 @@ export default function Home() {
       let orientationGranted = true;
       if (typeof DeviceOrientationEvent !== "undefined") {
         const orientationApi = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
-        if (orientationApi.requestPermission) orientationGranted = (await orientationApi.requestPermission()) === "granted";
+        if (orientationApi.requestPermission) {
+          try { orientationGranted = (await orientationApi.requestPermission()) === "granted"; }
+          catch { orientationGranted = false; }
+        }
       }
       const nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
       setDeviceHeading(null);
