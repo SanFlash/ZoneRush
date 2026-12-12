@@ -52,7 +52,6 @@ export default function MapView({ center, radius, safeRadius }: Props) {
       style: "https://tiles.openfreemap.org/styles/liberty",
       center: [center?.lng ?? 78.9629, center?.lat ?? 20.5937],
       zoom: center ? 15 : 4,
-      attributionControl: true
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
