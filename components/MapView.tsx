@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from "maplibre-gl";
 
 type Coordinates = { lat: number; lng: number } | null;
-type Props = { center: Coordinates; radius: number; safeRadius?: number };
+type Props = { center: Coordinates; arenaCenter?: Coordinates; radius: number; safeRadius?: number };
 
 function circleFeature(lng: number, lat: number, radiusMeters: number) {
   const points: [number, number][] = [];
@@ -33,14 +33,16 @@ function circleFeature(lng: number, lat: number, radiusMeters: number) {
   };
 }
 
-export default function MapView({ center, radius, safeRadius }: Props) {
+export default function MapView({ center, arenaCenter, radius, safeRadius }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const hasCenteredOnUser = useRef(false);
   const centerRef = useRef(center);
+  const arenaCenterRef = useRef(arenaCenter);
   const radiusRef = useRef(radius);
   const safeRadiusRef = useRef(safeRadius);
   centerRef.current = center;
+  arenaCenterRef.current = arenaCenter;
   radiusRef.current = radius;
   safeRadiusRef.current = safeRadius;
 
@@ -50,17 +52,19 @@ export default function MapView({ center, radius, safeRadius }: Props) {
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: "https://tiles.openfreemap.org/styles/liberty",
-      center: [center?.lng ?? 78.9629, center?.lat ?? 20.5937],
-      zoom: center ? 15 : 4,
+      center: [(center ?? arenaCenter)?.lng ?? 78.9629, (center ?? arenaCenter)?.lat ?? 20.5937],
+      zoom: (center ?? arenaCenter) ? 15 : 4,
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
     map.on("load", () => {
       const currentCenter = centerRef.current;
+      const currentArenaCenter = arenaCenterRef.current;
       const currentRadius = radiusRef.current;
       const currentSafeRadius = safeRadiusRef.current;
-      const lng = currentCenter?.lng ?? 78.9629;
-      const lat = currentCenter?.lat ?? 20.5937;
+      const zoneCenter = currentArenaCenter ?? currentCenter;
+      const lng = zoneCenter?.lng ?? 78.9629;
+      const lat = zoneCenter?.lat ?? 20.5937;
       map.addSource("arena-area", {
         type: "geojson",
         data: circleFeature(lng, lat, currentRadius)
@@ -132,8 +136,9 @@ export default function MapView({ center, radius, safeRadius }: Props) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
-    const lng = center?.lng ?? 78.9629;
-    const lat = center?.lat ?? 20.5937;
+    const zoneCenter = arenaCenter ?? center;
+    const lng = zoneCenter?.lng ?? 78.9629;
+    const lat = zoneCenter?.lat ?? 20.5937;
     const arena = map.getSource("arena-area") as GeoJSONSource | undefined;
     const safe = map.getSource("safe-area") as GeoJSONSource | undefined;
     const player = map.getSource("player-position") as GeoJSONSource | undefined;
@@ -153,7 +158,7 @@ export default function MapView({ center, radius, safeRadius }: Props) {
     } else if (center) {
       map.easeTo({ center: [center.lng, center.lat], duration: 500 });
     }
-  }, [center, radius, safeRadius]);
+  }, [center, arenaCenter, radius, safeRadius]);
 
   return (
     <div className="maplibre-frame">
