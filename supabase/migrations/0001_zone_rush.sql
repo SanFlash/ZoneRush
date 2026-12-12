@@ -104,6 +104,10 @@ as $ select exists (select 1 from public.match_players mp where mp.match_id = p_
 
 grant execute on function public.is_room_member(uuid) to authenticated;
 grant execute on function public.is_match_player(uuid) to authenticated;
+revoke all on function public.is_room_member(uuid) from public;
+revoke all on function public.is_match_player(uuid) from public;
+grant execute on function public.is_room_member(uuid) to authenticated;
+grant execute on function public.is_match_player(uuid) to authenticated;
 
 drop policy if exists "Members can view their rooms" on public.game_rooms;
 create policy "Members can view their rooms" on public.game_rooms for select to authenticated
@@ -300,6 +304,9 @@ declare
   v_new_health integer;
 begin
   if v_attacker is null then raise exception 'Authentication required'; end if;
+  if not exists (select 1 from public.matches where id = p_match_id and status = 'active') then
+    raise exception 'Match is not active';
+  end if;
   if p_tag_type not in ('general','upper','lower','head_marker') then raise exception 'Invalid virtual tag type'; end if;
   select * into v_attacker_player from public.match_players
   where match_id = p_match_id and user_id = v_attacker and is_alive;
