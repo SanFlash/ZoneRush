@@ -209,7 +209,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $zone$
 declare
   v_room public.game_rooms;
   v_count integer;
@@ -250,7 +250,7 @@ begin
   update public.game_rooms set status = 'active' where id = p_room_id;
   return jsonb_build_object('match_id', v_match.id, 'status', v_match.status, 'zone_stage', v_match.zone_stage, 'current_zone_radius_m', v_match.current_zone_radius_m);
 end;
-$;
+$zone$;
 
 -- The database clock is the source of truth for the shrinking zone.
 create or replace function public.sync_match_zone(p_match_id uuid)
@@ -258,7 +258,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
-as $
+as $zone$
 declare
   v_match public.matches;
   v_elapsed integer;
@@ -293,7 +293,7 @@ begin
     'server_time', now()
   );
 end;
-$;
+$zone$;
 
 -- Tagging is virtual-only. This RPC validates match membership, freshness, distance and cooldown on the server.
 create or replace function public.apply_virtual_tag(
