@@ -77,6 +77,30 @@ export default function Home() {
   }, [supabase, roomId]);
 
   useEffect(() => {
+    if (!supabase || !roomId) return;
+    const refreshMatch = async () => {
+      const { data } = await supabase.from("matches")
+        .select("id,zone_stage,current_zone_radius_m")
+        .eq("room_id", roomId)
+        .eq("status", "active")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (data) {
+        setMatchId(data.id);
+        setZoneStage(data.zone_stage);
+        setSafeRadius(data.current_zone_radius_m);
+        setRoomStatus("active");
+      }
+    };
+    void refreshMatch();
+    const channel = supabase.channel("room-match-" + roomId)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "matches", filter: "room_id=eq." + roomId }, () => void refreshMatch())
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [supabase, roomId]);
+
+  useEffect(() => {
     if (!matchId || !supabase || !session || !navigator.geolocation) return;
     let lastLocationWrite = 0;
     const watchId = navigator.geolocation.watchPosition(position => {
