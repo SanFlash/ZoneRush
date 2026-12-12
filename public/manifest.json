@@ -1,0 +1,10 @@
+{
+  "name": "ZoneRush — Own the Zone",
+  "short_name": "ZoneRush",
+  "description": "A real-world arena. A new kind of multiplayer challenge.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080d18",
+  "theme_color": "#080d18",
+  "icons": []
+}
