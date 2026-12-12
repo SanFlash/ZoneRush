@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Activity, ArrowUpRight, Camera, Check, ChevronRight, Compass, Crosshair,
   Crown, Gamepad2, LogOut, MapPin, Menu, Radio, Shield, ShieldCheck,
   Signal, Sparkles, Users, X, Zap, Copy
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
-import MapView from "@/components/MapView";
+const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="map-loading">LOADING LIVE MAP…</div> });
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 
 type Mode = "SOLO" | "DUO" | "SQUAD" | "TEAM";
