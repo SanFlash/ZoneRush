@@ -1,0 +1,161 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from "maplibre-gl";
+
+type Coordinates = { lat: number; lng: number } | null;
+type Props = { center: Coordinates; radius: number };
+
+function circleFeature(lng: number, lat: number, radiusMeters: number) {
+  const points: [number, number][] = [];
+  const earthRadius = 6371008.8;
+  const angularDistance = radiusMeters / earthRadius;
+  const lat1 = (lat * Math.PI) / 180;
+  const lon1 = (lng * Math.PI) / 180;
+
+  for (let bearing = 0; bearing <= 360; bearing += 5) {
+    const brng = (bearing * Math.PI) / 180;
+    const lat2 = Math.asin(
+      Math.sin(lat1) * Math.cos(angularDistance) +
+      Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(brng)
+    );
+    const lon2 = lon1 + Math.atan2(
+      Math.sin(brng) * Math.sin(angularDistance) * Math.cos(lat1),
+      Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2)
+    );
+    points.push([(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
+  }
+
+  return {
+    type: "Feature" as const,
+    properties: {},
+    geometry: { type: "Polygon" as const, coordinates: [points] }
+  };
+}
+
+export default function MapView({ center, radius }: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const hasCenteredOnUser = useRef(false);
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: "https://tiles.openfreemap.org/styles/liberty",
+      center: [center?.lng ?? 78.9629, center?.lat ?? 20.5937],
+      zoom: center ? 15 : 4,
+      attributionControl: true
+    });
+
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
+    map.on("load", () => {
+      const lng = center?.lng ?? 78.9629;
+      const lat = center?.lat ?? 20.5937;
+      map.addSource("arena-area", {
+        type: "geojson",
+        data: circleFeature(lng, lat, radius)
+      });
+      map.addLayer({
+        id: "arena-fill",
+        type: "fill",
+        source: "arena-area",
+        paint: { "fill-color": "#73f7d4", "fill-opacity": 0.08 }
+      });
+      map.addLayer({
+        id: "arena-outline",
+        type: "line",
+        source: "arena-area",
+        paint: { "line-color": "#73f7d4", "line-width": 2, "line-dasharray": [2, 2] }
+      });
+
+      map.addSource("safe-area", {
+        type: "geojson",
+        data: circleFeature(lng, lat, radius * 0.58)
+      });
+      map.addLayer({
+        id: "safe-fill",
+        type: "fill",
+        source: "safe-area",
+        paint: { "fill-color": "#73f7d4", "fill-opacity": 0.13 }
+      });
+      map.addLayer({
+        id: "safe-outline",
+        type: "line",
+        source: "safe-area",
+        paint: { "line-color": "#b2ffe9", "line-width": 2.5 }
+      });
+
+      map.addSource("player-position", {
+        type: "geojson",
+        data: {
+          type: "FeatureCollection",
+          features: center ? [{
+            type: "Feature",
+            properties: { label: "YOU" },
+            geometry: { type: "Point", coordinates: [center.lng, center.lat] }
+          }] : []
+        }
+      });
+      map.addLayer({
+        id: "player-dot",
+        type: "circle",
+        source: "player-position",
+        paint: {
+          "circle-radius": 8,
+          "circle-color": "#73f7d4",
+          "circle-stroke-color": "#e7fff8",
+          "circle-stroke-width": 2,
+          "circle-blur": 0.12
+        }
+      });
+    });
+
+    mapRef.current = map;
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+    // Map instance is intentionally created once; later changes update its GeoJSON sources.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    const lng = center?.lng ?? 78.9629;
+    const lat = center?.lat ?? 20.5937;
+    const arena = map.getSource("arena-area") as GeoJSONSource | undefined;
+    const safe = map.getSource("safe-area") as GeoJSONSource | undefined;
+    const player = map.getSource("player-position") as GeoJSONSource | undefined;
+    arena?.setData(circleFeature(lng, lat, radius));
+    safe?.setData(circleFeature(lng, lat, radius * 0.58));
+    player?.setData({
+      type: "FeatureCollection",
+      features: center ? [{
+        type: "Feature",
+        properties: { label: "YOU" },
+        geometry: { type: "Point", coordinates: [center.lng, center.lat] }
+      }] : []
+    });
+    if (center && !hasCenteredOnUser.current) {
+      map.flyTo({ center: [center.lng, center.lat], zoom: 15, duration: 1200 });
+      hasCenteredOnUser.current = true;
+    } else if (center) {
+      map.easeTo({ center: [center.lng, center.lat], duration: 500 });
+    }
+  }, [center, radius]);
+
+  return (
+    <div className="maplibre-frame">
+      <div ref={containerRef} className="maplibre-canvas" aria-label="Interactive ZoneRush arena map" />
+      {!center && <div className="map-hint">MAP PREVIEW • SET YOUR LOCATION TO PLACE YOUR ARENA</div>}
+      <div className="map-legend">
+        <span><i className="legend-dot you" /> YOU</span>
+        <span><i className="legend-dot safe" /> SAFE ZONE</span>
+        <span><i className="legend-line" /> ARENA LIMIT</span>
+      </div>
+    </div>
+  );
+}
