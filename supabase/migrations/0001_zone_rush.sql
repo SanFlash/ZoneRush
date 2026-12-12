@@ -102,8 +102,6 @@ security definer
 set search_path = public
 as $$ select exists (select 1 from public.match_players mp where mp.match_id = p_match_id and mp.user_id = auth.uid()) $$;
 
-grant execute on function public.is_room_member(uuid) to authenticated;
-grant execute on function public.is_match_player(uuid) to authenticated;
 revoke all on function public.is_room_member(uuid) from public;
 revoke all on function public.is_match_player(uuid) from public;
 grant execute on function public.is_room_member(uuid) to authenticated;
@@ -215,6 +213,7 @@ as $
 declare
   v_room public.game_rooms;
   v_count integer;
+  v_team_size integer;
   v_match public.matches;
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
@@ -226,14 +225,27 @@ begin
     raise exception 'Room requires a GPS arena centre';
   end if;
   select count(*) into v_count from public.room_members where room_id = p_room_id;
-  if v_count < 2 then raise exception 'At least two players are required'; end if;
+  v_team_size := case v_room.game_mode when 'SOLO' then 1 when 'DUO' then 2 when 'SQUAD' then 4 else 5 end;
+  if v_count < (v_team_size * 2) then
+    raise exception 'This mode needs at least % players to form two complete teams', (v_team_size * 2);
+  end if;
 
   insert into public.matches(room_id, zone_center_lat, zone_center_lng, initial_zone_radius_m, current_zone_radius_m, next_zone_at)
   values (p_room_id, v_room.center_lat, v_room.center_lng, v_room.arena_radius_m, v_room.arena_radius_m, now() + interval '3 minutes')
   returning * into v_match;
 
-  insert into public.match_players(match_id, user_id)
-  select v_match.id, user_id from public.room_members where room_id = p_room_id;
+  insert into public.match_players(match_id, user_id, team_id)
+  select
+    v_match.id,
+    ranked.user_id,
+    case
+      when v_room.game_mode = 'SOLO' then ranked.user_id
+      else md5(v_room.id::text || ':' || floor((ranked.player_number - 1)::numeric / v_team_size)::text)::uuid
+    end
+  from (
+    select user_id, row_number() over (order by joined_at, user_id) as player_number
+    from public.room_members where room_id = p_room_id
+  ) ranked;
 
   update public.game_rooms set status = 'active' where id = p_room_id;
   return jsonb_build_object('match_id', v_match.id, 'status', v_match.status, 'zone_stage', v_match.zone_stage, 'current_zone_radius_m', v_match.current_zone_radius_m);
