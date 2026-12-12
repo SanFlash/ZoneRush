@@ -91,7 +91,7 @@ using (exists (select 1 from public.room_members rm where rm.room_id = id and rm
 
 drop policy if exists "Members can view room membership" on public.room_members;
 create policy "Members can view room membership" on public.room_members for select to authenticated
-using (exists (select 1 from public.room_members mine where mine.room_id = room_id and mine.user_id = auth.uid()));
+using (exists (select 1 from public.room_members mine where mine.room_id = room_members.room_id and mine.user_id = auth.uid()));
 
 drop policy if exists "Room members can view matches" on public.matches;
 create policy "Room members can view matches" on public.matches for select to authenticated
@@ -102,11 +102,11 @@ using (exists (
 
 drop policy if exists "Match participants can view match players" on public.match_players;
 create policy "Match participants can view match players" on public.match_players for select to authenticated
-using (exists (select 1 from public.match_players mine where mine.match_id = match_id and mine.user_id = auth.uid()));
+using (exists (select 1 from public.match_players mine where mine.match_id = match_players.match_id and mine.user_id = auth.uid()));
 
 drop policy if exists "Participants can view approximate match locations" on public.player_locations;
 create policy "Participants can view approximate match locations" on public.player_locations for select to authenticated
-using (exists (select 1 from public.match_players mine where mine.match_id = match_id and mine.user_id = auth.uid()));
+using (exists (select 1 from public.match_players mine where mine.match_id = player_locations.match_id and mine.user_id = auth.uid()));
 
 drop policy if exists "Players can update their own location" on public.player_locations;
 create policy "Players can update their own location" on public.player_locations for insert to authenticated
@@ -183,6 +183,85 @@ begin
 end;
 $$;
 
+
+-- Host starts a match only after at least two authenticated players have joined.
+create or replace function public.start_room_match(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_room public.game_rooms;
+  v_count integer;
+  v_match public.matches;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  select * into v_room from public.game_rooms
+  where id = p_room_id and host_id = auth.uid() and status = 'waiting'
+  for update;
+  if not found then raise exception 'Only the room host can start a waiting room'; end if;
+  if v_room.center_lat is null or v_room.center_lng is null then
+    raise exception 'Room requires a GPS arena centre';
+  end if;
+  select count(*) into v_count from public.room_members where room_id = p_room_id;
+  if v_count < 2 then raise exception 'At least two players are required'; end if;
+
+  insert into public.matches(room_id, zone_center_lat, zone_center_lng, initial_zone_radius_m, current_zone_radius_m, next_zone_at)
+  values (p_room_id, v_room.center_lat, v_room.center_lng, v_room.arena_radius_m, v_room.arena_radius_m, now() + interval '3 minutes')
+  returning * into v_match;
+
+  insert into public.match_players(match_id, user_id)
+  select v_match.id, user_id from public.room_members where room_id = p_room_id;
+
+  update public.game_rooms set status = 'active' where id = p_room_id;
+  return jsonb_build_object('match_id', v_match.id, 'status', v_match.status, 'zone_stage', v_match.zone_stage, 'current_zone_radius_m', v_match.current_zone_radius_m);
+end;
+$;
+
+-- The database clock is the source of truth for the shrinking zone.
+create or replace function public.sync_match_zone(p_match_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_match public.matches;
+  v_elapsed integer;
+  v_stage integer;
+  v_factor numeric;
+  v_radius integer;
+  v_next timestamptz;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if not exists (select 1 from public.match_players where match_id = p_match_id and user_id = auth.uid()) then
+    raise exception 'Only match participants can read the zone state';
+  end if;
+
+  select * into v_match from public.matches where id = p_match_id and status = 'active' for update;
+  if not found then raise exception 'Match is not active'; end if;
+
+  v_elapsed := greatest(0, floor(extract(epoch from (now() - v_match.started_at)))::integer);
+  v_stage := least(5, floor(v_elapsed / 180.0)::integer);
+  v_factor := (array[1.00, 0.75, 0.50, 0.30, 0.10, 0.05]::numeric[])[v_stage + 1];
+  v_radius := greatest(10, round(v_match.initial_zone_radius_m * v_factor)::integer);
+  v_next := case when v_stage < 5 then v_match.started_at + ((v_stage + 1) * interval '3 minutes') else null end;
+
+  update public.matches
+  set zone_stage = v_stage, current_zone_radius_m = v_radius, next_zone_at = v_next
+  where id = p_match_id;
+
+  return jsonb_build_object(
+    'match_id', p_match_id,
+    'zone_stage', v_stage,
+    'current_zone_radius_m', v_radius,
+    'next_zone_at', v_next,
+    'server_time', now()
+  );
+end;
+$;
+
 -- Tagging is virtual-only. This RPC validates match membership, freshness, distance and cooldown on the server.
 create or replace function public.apply_virtual_tag(
   p_match_id uuid,
@@ -222,6 +301,9 @@ begin
   select * into v_target_loc from public.player_locations
   where match_id = p_match_id and user_id = p_target_id;
 
+  if v_attacker_loc.user_id is null or v_target_loc.user_id is null then
+    raise exception 'Both players must share a fresh match location';
+  end if;
   if v_attacker_loc.updated_at < now() - interval '15 seconds'
      or v_target_loc.updated_at < now() - interval '15 seconds' then
     raise exception 'Location signal is stale';
@@ -257,9 +339,13 @@ $$;
 revoke all on function public.create_game_room(text,text,integer,double precision,double precision,integer) from public;
 revoke all on function public.join_game_room(text) from public;
 revoke all on function public.apply_virtual_tag(uuid,uuid,text) from public;
+revoke all on function public.start_room_match(uuid) from public;
+revoke all on function public.sync_match_zone(uuid) from public;
 grant execute on function public.create_game_room(text,text,integer,double precision,double precision,integer) to authenticated;
 grant execute on function public.join_game_room(text) to authenticated;
 grant execute on function public.apply_virtual_tag(uuid,uuid,text) to authenticated;
+grant execute on function public.start_room_match(uuid) to authenticated;
+grant execute on function public.sync_match_zone(uuid) to authenticated;
 
 -- Enable Supabase Realtime for match state tables when the publication exists.
 do $$
