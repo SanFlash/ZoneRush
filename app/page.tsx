@@ -1,19 +1,26 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   Activity, ArrowUpRight, Camera, Check, ChevronRight, Compass, Crosshair,
   Crown, Gamepad2, LogOut, MapPin, Menu, Radio, Shield, ShieldCheck,
   Signal, Sparkles, Users, X, Zap, Copy
 } from "lucide-react";
-import type { Session } from "@supabase/supabase-js";
+
 const MapView = dynamic(() => import("@/components/MapView"), { ssr: false, loading: () => <div className="map-loading">LOADING LIVE MAP…</div> });
-import { getSupabaseBrowserClient } from "@/lib/supabase";
+
 
 type Mode = "SOLO" | "DUO" | "SQUAD" | "TEAM";
 type Modal = null | "match" | "practice" | "camera" | "location" | "create" | "account" | "room" | "join";
 type Coordinates = { lat: number; lng: number };
+type AppUser = { id: string; email: string };
+async function apiRequest<T = any>(url: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, { ...init, headers: { "Content-Type": "application/json", ...(init.headers || {}) }, credentials: "same-origin" });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed.");
+  return data as T;
+}
 type Opponent = { user_id: string; health: number; is_alive: boolean; team_id: string | null; latitude: number; longitude: number; updated_at: string };
 function distanceMeters(a: Coordinates, b: Coordinates) {
   const toRad = (value: number) => value * Math.PI / 180;
@@ -44,7 +51,6 @@ function Logo() {
 }
 
 export default function Home() {
-  const supabase = useMemo(() => getSupabaseBrowserClient(), []);
   const [mode, setMode] = useState<Mode>("SQUAD");
   const [modal, setModal] = useState<Modal>(null);
   const [toast, setToast] = useState("");
@@ -55,7 +61,7 @@ export default function Home() {
   const [safeRadius, setSafeRadius] = useState(290);
   const [zoneStage, setZoneStage] = useState(0);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<AppUser | null>(null);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -82,123 +88,102 @@ export default function Home() {
   }, [toast]);
 
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
-    return () => data.subscription.unsubscribe();
-  }, [supabase]);
+    let cancelled = false;
+    apiRequest<{ user: AppUser | null }>("/api/auth")
+      .then(data => { if (!cancelled) setSession(data.user); })
+      .catch(() => { if (!cancelled) setSession(null); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
-    if (!supabase || !roomId) return;
-    const refreshCount = async () => {
-      const { count } = await supabase.from("room_members").select("*", { count: "exact", head: true }).eq("room_id", roomId);
-      if (typeof count === "number") setRoomMembers(count);
-    };
-    void refreshCount();
-    const channel = supabase.channel("room-members-" + roomId)
-      .on("postgres_changes", { event: "*", schema: "public", table: "room_members", filter: "room_id=eq." + roomId }, () => void refreshCount())
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
-  }, [supabase, roomId]);
-
-  useEffect(() => {
-    if (!supabase || !roomId) return;
-    const refreshMatch = async () => {
-      const { data } = await supabase.from("matches")
-        .select("id,zone_stage,current_zone_radius_m")
-        .eq("room_id", roomId)
-        .eq("status", "active")
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (data) {
-        setMatchId(data.id);
-        setZoneStage(data.zone_stage);
-        setSafeRadius(data.current_zone_radius_m);
-        setRoomStatus("active");
+    if (!roomId) return;
+    let cancelled = false;
+    const refreshRoom = async () => {
+      try {
+        const data = await apiRequest<{ room: any; memberCount: number; match: any }>(`/api/rooms/${roomId}`);
+        if (cancelled) return;
+        setRoomMembers(data.memberCount);
+        setRoomCode(data.room.roomCode);
+        setArenaCenter(data.room.center);
+        setRadius(data.room.radius);
+        if (data.match?.status === "active") {
+          setMatchId(data.match.id);
+          setZoneStage(data.match.zoneStage);
+          setSafeRadius(data.match.currentZoneRadiusM);
+          setRoomStatus("active");
+        }
+      } catch (error) {
+        if (!cancelled) notify(error instanceof Error ? error.message : "Unable to refresh room.");
       }
     };
-    void refreshMatch();
-    const channel = supabase.channel("room-match-" + roomId)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "matches", filter: "room_id=eq." + roomId }, () => void refreshMatch())
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
-  }, [supabase, roomId]);
+    void refreshRoom();
+    const timer = window.setInterval(() => void refreshRoom(), 3000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [roomId]);
 
   useEffect(() => {
-    if (!matchId || !supabase || !session) {
+    if (!matchId || !session) {
       setOpponents([]);
       setSelectedTargetId(null);
       return;
     }
-    const refreshTargets = async () => {
-      const [playersResult, locationsResult] = await Promise.all([
-        supabase.from("match_players").select("user_id,team_id,health,is_alive").eq("match_id", matchId),
-        supabase.from("player_locations").select("user_id,latitude,longitude,updated_at").eq("match_id", matchId)
-      ]);
-      if (playersResult.error || locationsResult.error) return;
-      const ownPlayer = playersResult.data.find(player => player.user_id === session.user.id);
-      const locationByUser = new Map(locationsResult.data.map(location => [location.user_id, location]));
-      const nextTargets = playersResult.data.flatMap(player => {
-        if (player.user_id === session.user.id || !player.is_alive || player.team_id === ownPlayer?.team_id) return [];
-        const location = locationByUser.get(player.user_id);
-        if (!location) return [];
-        return [{
+    let cancelled = false;
+    const refreshMatch = async () => {
+      try {
+        const data = await apiRequest<{ match: any; players: any[] }>(`/api/matches/${matchId}`);
+        if (cancelled) return;
+        setZoneStage(data.match.zoneStage);
+        setSafeRadius(data.match.currentZoneRadiusM);
+        const ownPlayer = data.players.find(player => player.user_id === session.id);
+        const targets = data.players.filter(player =>
+          player.user_id !== session.id &&
+          player.is_alive &&
+          player.team_id !== ownPlayer?.team_id &&
+          player.latitude != null &&
+          player.longitude != null
+        ).map(player => ({
           user_id: player.user_id,
           team_id: player.team_id,
           health: player.health,
-          is_alive: player.is_alive,
-          latitude: location.latitude,
-          longitude: location.longitude,
-          updated_at: location.updated_at
-        }];
-      });
-      setOpponents(nextTargets);
-      setSelectedTargetId(current => current && nextTargets.some(target => target.user_id === current) ? current : nextTargets[0]?.user_id ?? null);
+          is_alive: Boolean(player.is_alive),
+          latitude: player.latitude,
+          longitude: player.longitude,
+          updated_at: player.updated_at
+        }));
+        setOpponents(targets);
+        setSelectedTargetId(current => current && targets.some(target => target.user_id === current) ? current : targets[0]?.user_id ?? null);
+      } catch (error) {
+        if (!cancelled) notify(error instanceof Error ? error.message : "Unable to refresh match.");
+      }
     };
-    void refreshTargets();
-    const channel = supabase.channel("match-targets-" + matchId)
-      .on("postgres_changes", { event: "*", schema: "public", table: "match_players", filter: "match_id=eq." + matchId }, () => void refreshTargets())
-      .on("postgres_changes", { event: "*", schema: "public", table: "player_locations", filter: "match_id=eq." + matchId }, () => void refreshTargets())
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "tag_events", filter: "match_id=eq." + matchId }, () => void refreshTargets())
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
-  }, [matchId, supabase, session]);
+    void refreshMatch();
+    const timer = window.setInterval(() => void refreshMatch(), 3000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [matchId, session]);
 
   useEffect(() => {
-    if (!matchId || !supabase || !session || !navigator.geolocation) return;
+    if (!matchId || !session || !navigator.geolocation) return;
     let lastLocationWrite = 0;
     const watchId = navigator.geolocation.watchPosition(position => {
       const now = Date.now();
       if (now - lastLocationWrite < 4000) return;
       lastLocationWrite = now;
-      setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
-      void supabase.from("player_locations").upsert({
-        match_id: matchId,
-        user_id: session.user.id,
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        accuracy_m: position.coords.accuracy,
-        updated_at: new Date().toISOString()
-      }, { onConflict: "match_id,user_id" });
+      const nextPosition = { lat: position.coords.latitude, lng: position.coords.longitude };
+      setCoords(nextPosition);
+      void apiRequest(`/api/matches/${matchId}`, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "location",
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy: position.coords.accuracy
+        })
+      }).catch(error => notify(error instanceof Error ? error.message : "GPS update failed."));
     }, () => notify("GPS update paused. Check location permission."), {
       enableHighAccuracy: true, maximumAge: 2500, timeout: 12000
     });
-
-    const syncZone = async () => {
-      const { data, error } = await supabase.rpc("sync_match_zone", { p_match_id: matchId });
-      if (!error && data) {
-        setSafeRadius(data.current_zone_radius_m);
-        setZoneStage(data.zone_stage);
-      }
-    };
-    void syncZone();
-    const timer = window.setInterval(() => void syncZone(), 15000);
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-      window.clearInterval(timer);
-    };
-  }, [matchId, supabase, session]);
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [matchId, session]);
 
   useEffect(() => {
     if (modal !== "camera") return;
@@ -280,13 +265,8 @@ export default function Home() {
   };
 
   const createRoom = async () => {
-    if (!supabase) {
-      setAuthNotice("Add your Supabase URL and anon key, then apply the SQL migration before creating rooms.");
-      setModal("account");
-      return;
-    }
     if (!session) {
-      setAuthNotice("Sign in or create an account to host a room.");
+      setAuthNotice("Create a local ZoneRush account or sign in to host a room.");
       setModal("account");
       return;
     }
@@ -300,85 +280,82 @@ export default function Home() {
       notify("Choose an arena centre within 2 km of your current GPS position.");
       return;
     }
-    const maxPlayers = mode === "SOLO" ? 16 : mode === "DUO" ? 16 : 32;
-    const { data, error } = await supabase.rpc("create_game_room", {
-      p_room_name: roomName,
-      p_game_mode: mode,
-      p_max_players: maxPlayers,
-      p_center_lat: selectedCenter.lat,
-      p_center_lng: selectedCenter.lng,
-      p_arena_radius_m: radius
-    });
-    if (error) {
-      notify(error.message);
-      return;
+    try {
+      const data = await apiRequest<{ roomId: string; roomCode: string; memberCount: number }>("/api/rooms", {
+        method: "POST",
+        body: JSON.stringify({ action: "create", roomName, mode, center: selectedCenter, radius })
+      });
+      setArenaCenter(selectedCenter);
+      setRoomId(data.roomId);
+      setRoomCode(data.roomCode);
+      setRoomMembers(data.memberCount);
+      setRoomStatus("waiting");
+      setMatchId(null);
+      setModal("room");
+      notify("Room created in your local SQLite database.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to create room.");
     }
-    setArenaCenter(selectedCenter);
-    setRoomId(data.room_id);
-    setRoomCode(data.room_code);
-    setRoomMembers(1);
-    setRoomStatus("waiting");
-    setMatchId(null);
-    setModal("room");
   };
 
   const joinRoom = async () => {
-    if (!supabase || !session) {
+    if (!session) {
       setAuthNotice("Sign in to join a private room.");
       setModal("account");
       return;
     }
-    const { data, error } = await supabase.rpc("join_game_room", { p_room_code: joinCode.trim().toUpperCase() });
-    if (error) {
-      notify(error.message);
-      return;
+    try {
+      const data = await apiRequest<{ roomId: string; roomCode: string; status: "waiting" | "active"; memberCount: number; center: Coordinates; radius: number }>("/api/rooms", {
+        method: "POST",
+        body: JSON.stringify({ action: "join", roomCode: joinCode.trim().toUpperCase() })
+      });
+      setArenaCenter(data.center);
+      setRadius(data.radius);
+      setRoomId(data.roomId);
+      setRoomCode(data.roomCode);
+      setRoomMembers(data.memberCount);
+      setRoomStatus(data.status);
+      setModal("room");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to join room.");
     }
-    const { data: roomDetails } = await supabase.from("game_rooms")
-      .select("center_lat,center_lng,arena_radius_m")
-      .eq("id", data.room_id)
-      .single();
-    if (roomDetails?.center_lat != null && roomDetails?.center_lng != null) {
-      setArenaCenter({ lat: roomDetails.center_lat, lng: roomDetails.center_lng });
-      setRadius(roomDetails.arena_radius_m);
-    }
-    setRoomId(data.room_id);
-    setRoomCode(data.room_code);
-    setRoomStatus(data.status === "active" ? "active" : "waiting");
-    setModal("room");
   };
 
   const startMatch = async () => {
-    if (!supabase || !roomId) return;
-    const { data, error } = await supabase.rpc("start_room_match", { p_room_id: roomId });
-    if (error) {
-      notify(error.message);
-      return;
+    if (!roomId) return;
+    try {
+      const data = await apiRequest<{ matchId: string; zoneStage: number; currentZoneRadiusM: number }>(`/api/rooms/${roomId}`, {
+        method: "POST",
+        body: JSON.stringify({ action: "start" })
+      });
+      setMatchId(data.matchId);
+      setSafeRadius(data.currentZoneRadiusM);
+      setZoneStage(data.zoneStage);
+      setRoomStatus("active");
+      notify("Match started. The local database controls the zone clock.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to start match.");
     }
-    setMatchId(data.match_id);
-    setSafeRadius(data.current_zone_radius_m ?? radius);
-    setZoneStage(data.zone_stage ?? 0);
-    setRoomStatus("active");
-    notify("Match started. Zone state is now controlled by the database.");
   };
 
   const performVirtualTag = async (targetId: string, tagType: "general" | "upper" | "lower" | "head_marker") => {
-    if (!supabase || !session || !matchId || tagging) return;
+    if (!session || !matchId || tagging) return;
     setTagging(true);
-    const { data, error } = await supabase.rpc("apply_virtual_tag", {
-      p_match_id: matchId,
-      p_target_id: targetId,
-      p_tag_type: tagType
-    });
-    setTagging(false);
-    if (error) {
-      notify(error.message);
-      return;
+    try {
+      const data = await apiRequest<{ health: number; damage: number; eliminated: boolean }>(`/api/matches/${matchId}`, {
+        method: "POST",
+        body: JSON.stringify({ action: "tag", targetId, tagType })
+      });
+      setOpponents(current => current.map(target => target.user_id === targetId
+        ? { ...target, health: data.health, is_alive: !data.eliminated }
+        : target).filter(target => target.is_alive));
+      if (data.eliminated) setSelectedTargetId(null);
+      notify("Virtual tag confirmed · -" + data.damage + " HP · " + data.health + " HP remaining");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Virtual tag failed.");
+    } finally {
+      setTagging(false);
     }
-    setOpponents(current => current.map(target => target.user_id === targetId
-      ? { ...target, health: data.health, is_alive: !data.eliminated }
-      : target).filter(target => target.is_alive));
-    if (data.eliminated) setSelectedTargetId(null);
-    notify("Virtual tag confirmed · -" + data.damage + " HP · " + data.health + " HP remaining");
   };
 
   const performPracticeTag = (tagType: "general" | "upper" | "lower" | "head_marker") => {
@@ -390,33 +367,31 @@ export default function Home() {
   };
 
   const signIn = async () => {
-    if (!supabase) {
-      setAuthNotice("Supabase is not configured yet. Follow the setup instructions in README.md.");
-      return;
-    }
     if (!email.trim() || password.length < 8) {
       setAuthNotice("Enter a valid email and a password of at least 8 characters.");
       return;
     }
-    const result = authMode === "signup"
-      ? await supabase.auth.signUp({ email: email.trim(), password })
-      : await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    if (result.error) {
-      setAuthNotice(result.error.message);
-      return;
+    try {
+      const data = await apiRequest<{ user: AppUser }>("/api/auth", {
+        method: "POST",
+        body: JSON.stringify({ action: authMode, email: email.trim(), password })
+      });
+      setSession(data.user);
+      setAuthNotice(authMode === "signup" ? "Local account created successfully." : "You're signed in.");
+      notify(authMode === "signup" ? "Welcome to ZoneRush. Your account is stored locally." : "Welcome back.");
+    } catch (error) {
+      setAuthNotice(error instanceof Error ? error.message : "Authentication failed.");
     }
-    if (authMode === "signup" && !result.data.session) {
-      setAuthNotice("Account created. Check your email to confirm, then sign in.");
-      return;
-    }
-    setSession(result.data.session);
-    setAuthNotice("You're signed in.");
-    notify("Welcome to ZoneRush.");
   };
 
   const signOut = async () => {
-    await supabase?.auth.signOut();
+    try { await apiRequest("/api/auth", { method: "DELETE" }); } catch { /* local sign-out still clears UI */ }
     setSession(null);
+    setRoomId(null);
+    setRoomCode("");
+    setMatchId(null);
+    setRoomMembers(1);
+    setRoomStatus("waiting");
     setModal(null);
     notify("Signed out.");
   };
@@ -427,9 +402,9 @@ export default function Home() {
     <header className="topbar">
       <Logo />
       <div className="top-actions">
-        <div className="subtle" style={{ display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 6, height: 6, borderRadius: 9, background: "#73f7d4", display: "inline-block" }} /> {session ? "ACCOUNT READY" : "GUEST MODE"}</div>
+        <div className="subtle" style={{ display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 6, height: 6, borderRadius: 9, background: "#73f7d4", display: "inline-block" }} /> {session ? "LOCAL ACCOUNT READY" : "GUEST MODE"}</div>
         <button className="icon-btn" aria-label="Join room" onClick={() => setModal("join")}><Users size={16} /></button>
-        <button className="profile-btn" onClick={() => setModal("account")}><span className="avatar">{session?.user.email?.slice(0, 2).toUpperCase() || "ZR"}</span><span>{session ? "ACCOUNT" : "SIGN IN"}</span><ChevronRight size={13} /></button>
+        <button className="profile-btn" onClick={() => setModal("account")}><span className="avatar">{session?.email?.slice(0, 2).toUpperCase() || "ZR"}</span><span>{session ? "ACCOUNT" : "SIGN IN"}</span><ChevronRight size={13} /></button>
       </div>
     </header>
 
@@ -479,13 +454,13 @@ export default function Home() {
 
       {modal === "location" && <><h2>SET YOUR ARENA</h2><p>Use your device GPS to centre a real map arena. Location is requested only when you choose this action.</p><label className="subtle">ARENA RADIUS</label><select className="field" value={radius} onChange={event => setRadius(Number(event.target.value))}>{[100, 250, 500, 1000, 2000].map(value => <option key={value} value={value}>{value >= 1000 ? value / 1000 + " km" : value + " metres"}</option>)}</select><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CANCEL</button><button className="primary-btn" style={{ margin: 0 }} onClick={getLocation}>USE MY LOCATION</button></div></>}
 
-      {modal === "match" && <><h2>READY TO DROP IN?</h2><p>You selected <b style={{ color: "#73f7d4" }}>{mode}</b>. Create a room for your players. Room creation requires a signed-in account, GPS arena and configured Supabase project.</p><div className="stat"><span>ARENA</span><strong>{radius}m <em>radius</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>BACK</button><button className="primary-btn" style={{ margin: 0 }} onClick={createRoom}>CREATE LOBBY</button></div></>}
+      {modal === "match" && <><h2>READY TO DROP IN?</h2><p>You selected <b style={{ color: "#73f7d4" }}>{mode}</b>. Create a room for your players. Room creation requires a local account and GPS arena.</p><div className="stat"><span>ARENA</span><strong>{radius}m <em>radius</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>BACK</button><button className="primary-btn" style={{ margin: 0 }} onClick={createRoom}>CREATE LOBBY</button></div></>}
 
       {(modal === "create" || modal === "join") && <><h2>{modal === "create" ? "CREATE A PRIVATE ROOM" : "JOIN A ROOM"}</h2><p>{modal === "create" ? "Create an invite-only room. Your room code will be shared with your squad." : "Enter the room code shared by your host."}</p>{modal === "create" ? <><label className="subtle">ROOM NAME</label><input className="field" value={roomName} onChange={event => setRoomName(event.target.value)} maxLength={48} /><label className="subtle">GAME MODE</label><select className="field" value={mode} onChange={event => setMode(event.target.value as Mode)}>{modeInfo.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></> : <><label className="subtle">ROOM CODE</label><input className="field" value={joinCode} onChange={event => setJoinCode(event.target.value.toUpperCase())} maxLength={6} placeholder="E.G. A1B2C3" /></>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CANCEL</button><button className="primary-btn" style={{ margin: 0 }} onClick={modal === "create" ? createRoom : joinRoom}>{modal === "create" ? "CREATE ROOM" : "JOIN ROOM"}</button></div></>}
 
-      {modal === "account" && <><h2>{session ? "ACCOUNT CONNECTED" : authMode === "signin" ? "WELCOME BACK" : "CREATE YOUR ACCOUNT"}</h2>{session ? <><p>Signed in as <b style={{ color: "#73f7d4" }}>{session.user.email}</b>.</p><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button><button className="primary-btn" style={{ margin: 0 }} onClick={signOut}><LogOut size={14} style={{ display: "inline", verticalAlign: "-2px" }} /> SIGN OUT</button></div></> : <><p>Use your ZoneRush account to host rooms and join private matches.</p><label className="subtle">EMAIL ADDRESS</label><input className="field" type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" /><label className="subtle">PASSWORD</label><input className="field" type="password" autoComplete={authMode === "signin" ? "current-password" : "new-password"} value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" />{authNotice && <p role="status" style={{ color: "#9df8e1" }}>{authNotice}</p>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}>{authMode === "signin" ? "CREATE ACCOUNT" : "I HAVE AN ACCOUNT"}</button><button className="primary-btn" style={{ margin: 0 }} onClick={signIn}>{authMode === "signin" ? "SIGN IN" : "SIGN UP"}</button></div></>}</>}
+      {modal === "account" && <><h2>{session ? "ACCOUNT CONNECTED" : authMode === "signin" ? "WELCOME BACK" : "CREATE YOUR ACCOUNT"}</h2>{session ? <><p>Signed in as <b style={{ color: "#73f7d4" }}>{session.email}</b>.</p><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button><button className="primary-btn" style={{ margin: 0 }} onClick={signOut}><LogOut size={14} style={{ display: "inline", verticalAlign: "-2px" }} /> SIGN OUT</button></div></> : <><p>Create a local ZoneRush account to host rooms and join private matches. Your credentials are stored in the local SQLite database.</p><label className="subtle">EMAIL ADDRESS</label><input className="field" type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" /><label className="subtle">PASSWORD</label><input className="field" type="password" autoComplete={authMode === "signin" ? "current-password" : "new-password"} value={password} onChange={event => setPassword(event.target.value)} placeholder="At least 8 characters" />{authNotice && <p role="status" style={{ color: "#9df8e1" }}>{authNotice}</p>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}>{authMode === "signin" ? "CREATE ACCOUNT" : "I HAVE AN ACCOUNT"}</button><button className="primary-btn" style={{ margin: 0 }} onClick={signIn}>{authMode === "signin" ? "SIGN IN" : "SIGN UP"}</button></div></>}</>}
 
-      {modal === "room" && <><h2>{roomStatus === "active" ? "MATCH IS LIVE" : "YOUR ROOM IS READY"}</h2><p>Share this private room code with your squad. Only authenticated room members can see the room and its membership.</p><div className="room-code">{roomCode}<button className="secondary-btn" onClick={() => { void navigator.clipboard?.writeText(roomCode); notify("Room code copied."); }}><Copy size={13} /></button></div><div className="stat"><span>PLAYERS JOINED</span><strong>{roomMembers}<em> / room limit</em></strong></div>{matchId && <p>Match ID: <code>{matchId.slice(0, 8)}</code></p>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button>{roomStatus === "waiting" && <button className="primary-btn" style={{ margin: 0 }} onClick={startMatch}>START MATCH</button>}</div><p className="subtle">A match requires at least two players. GPS updates and virtual tagging become available after the match starts.</p></>}
+      {modal === "room" && <><h2>{roomStatus === "active" ? "MATCH IS LIVE" : "YOUR ROOM IS READY"}</h2><p>Share this private room code with your squad. Only signed-in members of this room can see its details.</p><div className="room-code">{roomCode}<button className="secondary-btn" onClick={() => { void navigator.clipboard?.writeText(roomCode); notify("Room code copied."); }}><Copy size={13} /></button></div><div className="stat"><span>PLAYERS JOINED</span><strong>{roomMembers}<em> / room limit</em></strong></div>{matchId && <p>Match ID: <code>{matchId.slice(0, 8)}</code></p>}<div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button>{roomStatus === "waiting" && <button className="primary-btn" style={{ margin: 0 }} onClick={startMatch}>START MATCH</button>}</div><p className="subtle">A match requires at least two players. GPS updates and virtual tagging become available after the match starts.</p></>}
 
       {modal === "practice" && <><h2>TRAINING GROUNDS</h2><p>Practice is separate from live GPS matchmaking. A local virtual target lets you test the reticle, tag types and HP scoring without other players or GPS.</p><div className="stat"><span>TRAINING TARGET</span><strong>100 <em>HP · local simulation</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button><button className="primary-btn" style={{ margin: 0 }} disabled={!!matchId} onClick={() => { if (matchId) return; setPracticeMode(true); setPracticeHealth(100); setPracticeScore(0); void openCamera(); }}>START PRACTICE</button></div></>}
 
