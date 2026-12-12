@@ -233,7 +233,7 @@ export default function MapView({ center, arenaCenter, radius, safeRadius, oppon
   return (
     <div className="maplibre-frame">
       <div ref={containerRef} className="maplibre-canvas" aria-label="Interactive ZoneRush arena map" />
-      {!center && <div className="map-hint">MAP PREVIEW • SET YOUR LOCATION TO PLACE YOUR ARENA</div>}
+      <div className="map-hint">{center ? "TAP MAP TO MOVE ARENA CENTRE · GPS MARKER = YOU" : "SET GPS LOCATION TO PLACE YOUR ARENA"}</div>
       <div className="map-legend">
         <span><i className="legend-dot you" /> YOU</span>
         <span><i className="legend-dot safe" /> SAFE ZONE</span>
