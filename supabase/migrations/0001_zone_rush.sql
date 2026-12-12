@@ -85,28 +85,45 @@ alter table public.match_players enable row level security;
 alter table public.player_locations enable row level security;
 alter table public.tag_events enable row level security;
 
+-- SECURITY DEFINER membership helpers avoid recursive RLS lookups.
+create or replace function public.is_room_member(p_room_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $ select exists (select 1 from public.room_members rm where rm.room_id = p_room_id and rm.user_id = auth.uid()) $;
+
+create or replace function public.is_match_player(p_match_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $ select exists (select 1 from public.match_players mp where mp.match_id = p_match_id and mp.user_id = auth.uid()) $;
+
+grant execute on function public.is_room_member(uuid) to authenticated;
+grant execute on function public.is_match_player(uuid) to authenticated;
+
 drop policy if exists "Members can view their rooms" on public.game_rooms;
 create policy "Members can view their rooms" on public.game_rooms for select to authenticated
-using (exists (select 1 from public.room_members rm where rm.room_id = id and rm.user_id = auth.uid()));
+using (public.is_room_member(game_rooms.id));
 
 drop policy if exists "Members can view room membership" on public.room_members;
 create policy "Members can view room membership" on public.room_members for select to authenticated
-using (exists (select 1 from public.room_members mine where mine.room_id = room_members.room_id and mine.user_id = auth.uid()));
+using (public.is_room_member(room_members.room_id));
 
 drop policy if exists "Room members can view matches" on public.matches;
 create policy "Room members can view matches" on public.matches for select to authenticated
-using (exists (
-  select 1 from public.room_members rm
-  where rm.room_id = matches.room_id and rm.user_id = auth.uid()
-));
+using (public.is_room_member(matches.room_id));
 
 drop policy if exists "Match participants can view match players" on public.match_players;
 create policy "Match participants can view match players" on public.match_players for select to authenticated
-using (exists (select 1 from public.match_players mine where mine.match_id = match_players.match_id and mine.user_id = auth.uid()));
+using (public.is_match_player(match_players.match_id));
 
 drop policy if exists "Participants can view approximate match locations" on public.player_locations;
 create policy "Participants can view approximate match locations" on public.player_locations for select to authenticated
-using (exists (select 1 from public.match_players mine where mine.match_id = player_locations.match_id and mine.user_id = auth.uid()));
+using (public.is_match_player(player_locations.match_id));
 
 drop policy if exists "Players can update their own location" on public.player_locations;
 create policy "Players can update their own location" on public.player_locations for insert to authenticated
@@ -121,7 +138,7 @@ with check (user_id = auth.uid());
 
 drop policy if exists "Participants can view match tag events" on public.tag_events;
 create policy "Participants can view match tag events" on public.tag_events for select to authenticated
-using (exists (select 1 from public.match_players mine where mine.match_id = tag_events.match_id and mine.user_id = auth.uid()));
+using (public.is_match_player(tag_events.match_id));
 
 -- Room creation is performed through this RPC so clients cannot impersonate a host.
 create or replace function public.create_game_room(
