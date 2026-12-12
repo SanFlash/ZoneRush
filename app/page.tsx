@@ -22,6 +22,16 @@ function distanceMeters(a: Coordinates, b: Coordinates) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
+function bearingDegrees(a: Coordinates, b: Coordinates) {
+  const toRad = (value: number) => value * Math.PI / 180;
+  const toDeg = (value: number) => value * 180 / Math.PI;
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
 const modeInfo: { id: Mode; name: string; desc: string; players: string; icon: typeof Users }[] = [
   { id: "SOLO", name: "SOLO", desc: "Every player for themselves", players: "1 PLAYER", icon: Crosshair },
   { id: "DUO", name: "DUO", desc: "Pair up. Stay in sync.", players: "2 PLAYERS", icon: Users },
@@ -59,6 +69,7 @@ export default function Home() {
   const [opponents, setOpponents] = useState<Opponent[]>([]);
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [tagging, setTagging] = useState(false);
+  const [deviceHeading, setDeviceHeading] = useState<number | null>(null);
   const [roomStatus, setRoomStatus] = useState<"waiting" | "active">("waiting");
 
   useEffect(() => {
@@ -187,6 +198,24 @@ export default function Home() {
   }, [matchId, supabase, session]);
 
   useEffect(() => {
+    if (modal !== "camera") return;
+    const handleOrientation = (event: Event) => {
+      const reading = event as DeviceOrientationEvent & { webkitCompassHeading?: number };
+      const heading = typeof reading.webkitCompassHeading === "number"
+        ? reading.webkitCompassHeading
+        : reading.alpha == null ? null : (360 - reading.alpha + 360) % 360;
+      if (heading !== null && Number.isFinite(heading)) setDeviceHeading(heading);
+    };
+    window.addEventListener("deviceorientation", handleOrientation, true);
+    window.addEventListener("deviceorientationabsolute", handleOrientation, true);
+    return () => {
+      window.removeEventListener("deviceorientation", handleOrientation, true);
+      window.removeEventListener("deviceorientationabsolute", handleOrientation, true);
+      setDeviceHeading(null);
+    };
+  }, [modal]);
+
+  useEffect(() => {
     const video = document.getElementById("camera-video") as HTMLVideoElement | null;
     if (video && stream) video.srcObject = stream;
   }, [stream, modal]);
@@ -220,11 +249,18 @@ export default function Home() {
       return;
     }
     try {
+      let orientationGranted = true;
+      if (typeof DeviceOrientationEvent !== "undefined") {
+        const orientationApi = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
+        if (orientationApi.requestPermission) orientationGranted = (await orientationApi.requestPermission()) === "granted";
+      }
       const nextStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      setDeviceHeading(null);
+      if (!orientationGranted) notify("Compass permission was declined. You can still select targets from the list.");
       setStream(nextStream);
       setModal("camera");
     } catch {
-      notify("Camera permission unavailable. Check browser permissions.");
+      notify("Camera or compass permission unavailable. Check browser permissions.");
     }
   };
 
@@ -431,7 +467,7 @@ export default function Home() {
 
       {modal === "practice" && <><h2>TRAINING GROUNDS</h2><p>Practice is separate from live GPS matchmaking. You can test your device camera and learn the virtual tagging interface without other players.</p><div className="stat"><span>TRAINING DRILL</span><strong>CAMERA + RETICLE <em>• local preview</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button><button className="primary-btn" style={{ margin: 0 }} onClick={openCamera}>TEST CAMERA</button></div></>}
 
-      {modal === "camera" && <><h2>{matchId ? "AR TAGGING VIEW" : "CAMERA CALIBRATION"}</h2><p>{matchId ? "Select a consenting in-match virtual avatar, align the on-screen reticle and send a server-validated virtual tag. No real-person body detection is used." : "Camera preview stays on this device. ZoneRush does not record or upload camera footage."}</p><div className="camera-preview ar-preview">{stream && <video id="camera-video" autoPlay playsInline muted style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}<div className="ar-crosshair"><span /><span /></div>{matchId && <div className="ar-target-badge">{opponents.find(target => target.user_id === selectedTargetId) ? "VIRTUAL TARGET LOCKED" : "NO OPPONENT IN THIS MATCH"}</div>}</div>{matchId && <><div className="target-list">{opponents.map(target => { const distance = coords ? distanceMeters(coords, { lat: target.latitude, lng: target.longitude }) : null; return <button key={target.user_id} className={`target-choice ${selectedTargetId === target.user_id ? "selected" : ""}`} onClick={() => setSelectedTargetId(target.user_id)}><span className="target-avatar">{target.user_id.slice(0, 2).toUpperCase()}</span><span className="target-meta"><strong>PLAYER {target.user_id.slice(0, 5).toUpperCase()}</strong><small>{distance == null ? "DISTANCE UNKNOWN" : Math.round(distance) + "M AWAY"} · {target.health} HP</small></span><span className="target-health">{target.health}</span></button>; })}{opponents.length === 0 && <div className="subtle">No eligible opponent locations received yet. Both players must be in this active match and sharing a fresh GPS fix.</div>}</div><div className="tag-type-grid">{([{ label: "GENERAL · 5 HP", value: "general" }, { label: "LOWER · 10 HP", value: "lower" }, { label: "UPPER · 15 HP", value: "upper" }, { label: "HEAD MARKER · 25 HP", value: "head_marker" }] as const).map(tag => <button key={tag.value} className="tag-type" disabled={!selectedTargetId || tagging} onClick={() => selectedTargetId && void performVirtualTag(selectedTargetId, tag.value)}>{tagging ? "SENDING…" : tag.label}</button>)}</div></>}<div className="modal-actions"><button className="secondary-btn" onClick={closeCamera}>CLOSE CAMERA</button>{!matchId && <button className="primary-btn" style={{ margin: 0 }} onClick={() => notify("Camera preview is active. Start a live match to tag virtual opponents.")}>CAMERA READY</button>}</div></>}
+      {modal === "camera" && <><h2>{matchId ? "AR TAGGING VIEW" : "CAMERA CALIBRATION"}</h2><p>{matchId ? "Virtual targets are projected by GPS bearing and device compass. Select a consenting in-match avatar and submit a server-validated tag. No real-person body detection is used." : "Camera preview stays on this device. ZoneRush does not record or upload camera footage."}</p><div className="camera-preview ar-preview">{stream && <video id="camera-video" autoPlay playsInline muted style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}{matchId && coords && deviceHeading !== null && opponents.map(target => { const bearing = bearingDegrees(coords, { lat: target.latitude, lng: target.longitude }); const relative = ((bearing - deviceHeading + 540) % 360) - 180; if (Math.abs(relative) > 55) return null; const left = Math.max(8, Math.min(92, 50 + (relative / 55) * 40)); return <button key={target.user_id} className={`ar-target-marker ${selectedTargetId === target.user_id ? "active" : ""}`} style={{ left: left + "%" }} onClick={() => setSelectedTargetId(target.user_id)}><span>{target.health} HP</span><b>{target.user_id.slice(0, 2).toUpperCase()}</b></button>; })}<div className="ar-crosshair"><span /><span /></div>{matchId && <div className="ar-target-badge">{deviceHeading === null ? "COMPASS UNAVAILABLE · SELECT BELOW" : opponents.some(target => target.user_id === selectedTargetId) ? "VIRTUAL TARGET LOCKED" : "NO OPPONENT IN THIS MATCH"}</div>}</div>{matchId && <><div className="target-list">{opponents.map(target => { const distance = coords ? distanceMeters(coords, { lat: target.latitude, lng: target.longitude }) : null; return <button key={target.user_id} className={`target-choice ${selectedTargetId === target.user_id ? "selected" : ""}`} onClick={() => setSelectedTargetId(target.user_id)}><span className="target-avatar">{target.user_id.slice(0, 2).toUpperCase()}</span><span className="target-meta"><strong>PLAYER {target.user_id.slice(0, 5).toUpperCase()}</strong><small>{distance == null ? "DISTANCE UNKNOWN" : Math.round(distance) + "M AWAY"} · {target.health} HP</small></span><span className="target-health">{target.health}</span></button>; })}{opponents.length === 0 && <div className="subtle">No eligible opponent locations received yet. Both players must be in this active match and sharing a fresh GPS fix.</div>}</div><div className="tag-type-grid">{([{ label: "GENERAL · 5 HP", value: "general" }, { label: "LOWER · 10 HP", value: "lower" }, { label: "UPPER · 15 HP", value: "upper" }, { label: "HEAD MARKER · 25 HP", value: "head_marker" }] as const).map(tag => <button key={tag.value} className="tag-type" disabled={!selectedTargetId || tagging} onClick={() => selectedTargetId && void performVirtualTag(selectedTargetId, tag.value)}>{tagging ? "SENDING…" : tag.label}</button>)}</div></>}<div className="modal-actions"><button className="secondary-btn" onClick={closeCamera}>CLOSE CAMERA</button>{!matchId && <button className="primary-btn" style={{ margin: 0 }} onClick={() => notify("Camera preview is active. Start a live match to tag virtual opponents.")}>CAMERA READY</button>}</div></>}
     </div></div>}
     {toast && <div className="toast" role="status">{toast}</div>}
   </main>;
