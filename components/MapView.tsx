@@ -37,6 +37,12 @@ export default function MapView({ center, radius, safeRadius }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const hasCenteredOnUser = useRef(false);
+  const centerRef = useRef(center);
+  const radiusRef = useRef(radius);
+  const safeRadiusRef = useRef(safeRadius);
+  centerRef.current = center;
+  radiusRef.current = radius;
+  safeRadiusRef.current = safeRadius;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -51,11 +57,14 @@ export default function MapView({ center, radius, safeRadius }: Props) {
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
     map.on("load", () => {
-      const lng = center?.lng ?? 78.9629;
-      const lat = center?.lat ?? 20.5937;
+      const currentCenter = centerRef.current;
+      const currentRadius = radiusRef.current;
+      const currentSafeRadius = safeRadiusRef.current;
+      const lng = currentCenter?.lng ?? 78.9629;
+      const lat = currentCenter?.lat ?? 20.5937;
       map.addSource("arena-area", {
         type: "geojson",
-        data: circleFeature(lng, lat, radius)
+        data: circleFeature(lng, lat, currentRadius)
       });
       map.addLayer({
         id: "arena-fill",
@@ -72,7 +81,7 @@ export default function MapView({ center, radius, safeRadius }: Props) {
 
       map.addSource("safe-area", {
         type: "geojson",
-        data: circleFeature(lng, lat, safeRadius ?? radius * 0.58)
+        data: circleFeature(lng, lat, currentSafeRadius ?? currentRadius * 0.58)
       });
       map.addLayer({
         id: "safe-fill",
@@ -91,10 +100,10 @@ export default function MapView({ center, radius, safeRadius }: Props) {
         type: "geojson",
         data: {
           type: "FeatureCollection",
-          features: center ? [{
+          features: currentCenter ? [{
             type: "Feature",
             properties: { label: "YOU" },
-            geometry: { type: "Point", coordinates: [center.lng, center.lat] }
+            geometry: { type: "Point", coordinates: [currentCenter.lng, currentCenter.lat] }
           }] : []
         }
       });
