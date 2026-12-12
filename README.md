@@ -35,7 +35,7 @@ Open http://localhost:3000.
    ```
 5. Restart the Next.js dev server after editing environment variables.
 
-Room creation and joining require a signed-in user. The host must acquire a GPS position before creating a room. A room requires at least two authenticated members to start.
+Room creation and joining require a signed-in user. The host must acquire a GPS position before creating a room. Starting a match requires two complete teams: 2 players in Solo, 4 in Duo, 8 in Squad, or 10 in Team Clash.
 
 ## Implemented in this milestone
 
@@ -47,7 +47,7 @@ Room creation and joining require a signed-in user. The host must acquire a GPS 
 - Room member count updates through Supabase Realtime.
 - Host-only match start RPC.
 - Server-clock-based zone radius progression (3-minute stages).
-- GPS location updates only while a match is active.
+- GPS location updates only while a match is active; the arena centre stays fixed while the player's map marker follows their device.
 - Server-side virtual tag RPC with membership, freshness, distance and cooldown checks.
 
 ## Important limitations
