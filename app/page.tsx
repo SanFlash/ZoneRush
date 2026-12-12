@@ -289,13 +289,18 @@ export default function Home() {
       setModal("location");
       return;
     }
+    const selectedCenter = arenaCenter ?? coords;
+    if (distanceMeters(coords, selectedCenter) > 2000) {
+      notify("Choose an arena centre within 2 km of your current GPS position.");
+      return;
+    }
     const maxPlayers = mode === "SOLO" ? 16 : mode === "DUO" ? 16 : 32;
     const { data, error } = await supabase.rpc("create_game_room", {
       p_room_name: roomName,
       p_game_mode: mode,
       p_max_players: maxPlayers,
-      p_center_lat: coords.lat,
-      p_center_lng: coords.lng,
+      p_center_lat: selectedCenter.lat,
+      p_center_lng: selectedCenter.lng,
       p_arena_radius_m: radius
     });
     if (error) {
@@ -422,7 +427,7 @@ export default function Home() {
     <section className="content-grid">
       <div className="panel">
         <div className="panel-head"><div><div className="panel-title">YOUR ARENA</div><div className="subtle" style={{ marginTop: 3 }}>{locationLabel}</div></div><button className="secondary-btn" onClick={() => setModal("location")}><MapPin size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />SET LOCATION</button></div>
-        <div className="map-wrap"><MapView center={coords} arenaCenter={arenaCenter ?? coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} opponents={opponents} /></div>
+        <div className="map-wrap"><MapView center={coords} arenaCenter={arenaCenter ?? coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} opponents={opponents} onSelectCenter={point => { setArenaCenter(point); notify("Arena centre selected. It must remain within 2 km of your GPS position."); }} /></div>
         <div className="stats-row">
           <div className="stat"><span>ARENA RADIUS</span><strong>{radius}<em> m</em></strong></div>
           <div className="stat"><span>ROOM MEMBERS</span><strong>{roomId ? roomMembers : "—"}<em>{roomId ? " joined" : " no room"}</em></strong></div>
