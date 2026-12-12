@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from "maplibre-gl";
 
 type Coordinates = { lat: number; lng: number } | null;
-type Props = { center: Coordinates; arenaCenter?: Coordinates; radius: number; safeRadius?: number };
+type MapOpponent = { user_id: string; latitude: number; longitude: number; health: number };
+type Props = { center: Coordinates; arenaCenter?: Coordinates; radius: number; safeRadius?: number; opponents?: MapOpponent[] };
 
 function circleFeature(lng: number, lat: number, radiusMeters: number) {
   const points: [number, number][] = [];
@@ -33,7 +34,7 @@ function circleFeature(lng: number, lat: number, radiusMeters: number) {
   };
 }
 
-export default function MapView({ center, arenaCenter, radius, safeRadius }: Props) {
+export default function MapView({ center, arenaCenter, radius, safeRadius, opponents = [] }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const hasCenteredOnUser = useRef(false);
@@ -41,10 +42,12 @@ export default function MapView({ center, arenaCenter, radius, safeRadius }: Pro
   const arenaCenterRef = useRef(arenaCenter);
   const radiusRef = useRef(radius);
   const safeRadiusRef = useRef(safeRadius);
+  const opponentsRef = useRef(opponents);
   centerRef.current = center;
   arenaCenterRef.current = arenaCenter;
   radiusRef.current = radius;
   safeRadiusRef.current = safeRadius;
+  opponentsRef.current = opponents;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -110,6 +113,28 @@ export default function MapView({ center, arenaCenter, radius, safeRadius }: Pro
           }] : []
         }
       });
+      map.addSource("opponent-positions", {
+        type: "geojson",
+        data: {
+          type: "FeatureCollection",
+          features: opponentsRef.current.map(opponent => ({
+            type: "Feature" as const,
+            properties: { user_id: opponent.user_id, health: opponent.health },
+            geometry: { type: "Point" as const, coordinates: [opponent.longitude, opponent.latitude] }
+          }))
+        }
+      });
+      map.addLayer({
+        id: "opponent-dots",
+        type: "circle",
+        source: "opponent-positions",
+        paint: {
+          "circle-radius": 6,
+          "circle-color": "#9a8cff",
+          "circle-stroke-color": "#f0edff",
+          "circle-stroke-width": 1.5
+        }
+      });
       map.addLayer({
         id: "player-dot",
         type: "circle",
@@ -142,8 +167,17 @@ export default function MapView({ center, arenaCenter, radius, safeRadius }: Pro
     const arena = map.getSource("arena-area") as GeoJSONSource | undefined;
     const safe = map.getSource("safe-area") as GeoJSONSource | undefined;
     const player = map.getSource("player-position") as GeoJSONSource | undefined;
+    const opponentSource = map.getSource("opponent-positions") as GeoJSONSource | undefined;
     arena?.setData(circleFeature(lng, lat, radius));
     safe?.setData(circleFeature(lng, lat, safeRadius ?? radius * 0.58));
+    opponentSource?.setData({
+      type: "FeatureCollection",
+      features: opponents.map(opponent => ({
+        type: "Feature" as const,
+        properties: { user_id: opponent.user_id, health: opponent.health },
+        geometry: { type: "Point" as const, coordinates: [opponent.longitude, opponent.latitude] }
+      }))
+    });
     player?.setData({
       type: "FeatureCollection",
       features: center ? [{
@@ -158,7 +192,7 @@ export default function MapView({ center, arenaCenter, radius, safeRadius }: Pro
     } else if (center) {
       map.easeTo({ center: [center.lng, center.lat], duration: 500 });
     }
-  }, [center, arenaCenter, radius, safeRadius]);
+  }, [center, arenaCenter, radius, safeRadius, opponents]);
 
   return (
     <div className="maplibre-frame">
