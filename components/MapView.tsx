@@ -5,7 +5,7 @@ import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from "maplibr
 
 type Coordinates = { lat: number; lng: number } | null;
 type MapOpponent = { user_id: string; latitude: number; longitude: number; health: number };
-type Props = { center: Coordinates; arenaCenter?: Coordinates; radius: number; safeRadius?: number; opponents?: MapOpponent[] };
+type Props = { center: Coordinates; arenaCenter?: Coordinates; radius: number; safeRadius?: number; opponents?: MapOpponent[]; onSelectCenter?: (point: { lat: number; lng: number }) => void };
 
 function circleFeature(lng: number, lat: number, radiusMeters: number) {
   const points: [number, number][] = [];
@@ -34,7 +34,7 @@ function circleFeature(lng: number, lat: number, radiusMeters: number) {
   };
 }
 
-export default function MapView({ center, arenaCenter, radius, safeRadius, opponents = [] }: Props) {
+export default function MapView({ center, arenaCenter, radius, safeRadius, opponents = [], onSelectCenter }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const hasCenteredOnUser = useRef(false);
@@ -43,11 +43,13 @@ export default function MapView({ center, arenaCenter, radius, safeRadius, oppon
   const radiusRef = useRef(radius);
   const safeRadiusRef = useRef(safeRadius);
   const opponentsRef = useRef(opponents);
+  const onSelectCenterRef = useRef(onSelectCenter);
   centerRef.current = center;
   arenaCenterRef.current = arenaCenter;
   radiusRef.current = radius;
   safeRadiusRef.current = safeRadius;
   opponentsRef.current = opponents;
+  onSelectCenterRef.current = onSelectCenter;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -60,6 +62,9 @@ export default function MapView({ center, arenaCenter, radius, safeRadius, oppon
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-right");
+    map.on("click", event => {
+      onSelectCenterRef.current?.({ lat: event.lngLat.lat, lng: event.lngLat.lng });
+    });
     map.on("load", () => {
       const currentCenter = centerRef.current;
       const currentArenaCenter = arenaCenterRef.current;
@@ -111,6 +116,28 @@ export default function MapView({ center, arenaCenter, radius, safeRadius, oppon
             properties: { label: "YOU" },
             geometry: { type: "Point", coordinates: [currentCenter.lng, currentCenter.lat] }
           }] : []
+        }
+      });
+      map.addSource("arena-center-point", {
+        type: "geojson",
+        data: {
+          type: "FeatureCollection",
+          features: currentArenaCenter ? [{
+            type: "Feature" as const,
+            properties: { label: "ARENA CENTRE" },
+            geometry: { type: "Point" as const, coordinates: [currentArenaCenter.lng, currentArenaCenter.lat] }
+          }] : []
+        }
+      });
+      map.addLayer({
+        id: "arena-center-dot",
+        type: "circle",
+        source: "arena-center-point",
+        paint: {
+          "circle-radius": 5,
+          "circle-color": "#f7c66b",
+          "circle-stroke-color": "#fff2d2",
+          "circle-stroke-width": 1.5
         }
       });
       map.addSource("opponent-positions", {
@@ -168,8 +195,17 @@ export default function MapView({ center, arenaCenter, radius, safeRadius, oppon
     const safe = map.getSource("safe-area") as GeoJSONSource | undefined;
     const player = map.getSource("player-position") as GeoJSONSource | undefined;
     const opponentSource = map.getSource("opponent-positions") as GeoJSONSource | undefined;
+    const arenaCenterSource = map.getSource("arena-center-point") as GeoJSONSource | undefined;
     arena?.setData(circleFeature(lng, lat, radius));
     safe?.setData(circleFeature(lng, lat, safeRadius ?? radius * 0.58));
+    arenaCenterSource?.setData({
+      type: "FeatureCollection",
+      features: arenaCenter ? [{
+        type: "Feature" as const,
+        properties: { label: "ARENA CENTRE" },
+        geometry: { type: "Point" as const, coordinates: [arenaCenter.lng, arenaCenter.lat] }
+      }] : []
+    });
     opponentSource?.setData({
       type: "FeatureCollection",
       features: opponents.map(opponent => ({
