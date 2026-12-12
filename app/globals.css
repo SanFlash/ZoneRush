@@ -57,3 +57,9 @@ button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:
 .tag-type-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-top:10px}
 .tag-type{min-height:38px;border:1px solid rgba(115,247,212,.28);border-radius:9px;background:rgba(115,247,212,.07);color:#a7ffe9;font-size:9px;font-weight:800;letter-spacing:.07em}
 .tag-type:disabled{opacity:.4;cursor:not-allowed}
+
+.ar-target-marker{position:absolute;z-index:4;top:34%;transform:translateX(-50%);display:grid;justify-items:center;gap:3px;border:0;background:transparent;color:#fff;padding:0;min-width:48px}
+.ar-target-marker b{width:30px;height:30px;border:1px solid #b2a8ff;border-radius:50%;background:rgba(46,39,94,.9);display:grid;place-items:center;font-size:9px;box-shadow:0 0 16px rgba(154,140,255,.35)}
+.ar-target-marker span{font-size:8px;letter-spacing:.05em;background:rgba(8,14,26,.88);border:1px solid rgba(154,140,255,.5);border-radius:5px;padding:3px 5px;color:#e4dfff}
+.ar-target-marker.active b{border-color:#73f7d4;box-shadow:0 0 18px rgba(115,247,212,.6)}
+.ar-target-marker.active span{border-color:#73f7d4;color:#a7ffe9}
