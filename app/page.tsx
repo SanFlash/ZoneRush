@@ -307,7 +307,7 @@ export default function Home() {
       notify(error.message);
       return;
     }
-    setArenaCenter(coords);
+    setArenaCenter(selectedCenter);
     setRoomId(data.room_id);
     setRoomCode(data.room_code);
     setRoomMembers(1);
