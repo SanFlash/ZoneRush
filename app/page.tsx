@@ -14,6 +14,14 @@ import { getSupabaseBrowserClient } from "@/lib/supabase";
 type Mode = "SOLO" | "DUO" | "SQUAD" | "TEAM";
 type Modal = null | "match" | "practice" | "camera" | "location" | "create" | "account" | "room" | "join";
 type Coordinates = { lat: number; lng: number };
+type Opponent = { user_id: string; health: number; is_alive: boolean; team_id: string | null; latitude: number; longitude: number; updated_at: string };
+function distanceMeters(a: Coordinates, b: Coordinates) {
+  const toRad = (value: number) => value * Math.PI / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
 const modeInfo: { id: Mode; name: string; desc: string; players: string; icon: typeof Users }[] = [
   { id: "SOLO", name: "SOLO", desc: "Every player for themselves", players: "1 PLAYER", icon: Crosshair },
   { id: "DUO", name: "DUO", desc: "Pair up. Stay in sync.", players: "2 PLAYERS", icon: Users },
@@ -48,6 +56,9 @@ export default function Home() {
   const [roomCode, setRoomCode] = useState("");
   const [roomMembers, setRoomMembers] = useState(1);
   const [matchId, setMatchId] = useState<string | null>(null);
+  const [opponents, setOpponents] = useState<Opponent[]>([]);
+  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+  const [tagging, setTagging] = useState(false);
   const [roomStatus, setRoomStatus] = useState<"waiting" | "active">("waiting");
 
   useEffect(() => {
@@ -99,6 +110,46 @@ export default function Home() {
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [supabase, roomId]);
+
+  useEffect(() => {
+    if (!matchId || !supabase || !session) {
+      setOpponents([]);
+      setSelectedTargetId(null);
+      return;
+    }
+    const refreshTargets = async () => {
+      const [playersResult, locationsResult] = await Promise.all([
+        supabase.from("match_players").select("user_id,team_id,health,is_alive").eq("match_id", matchId),
+        supabase.from("player_locations").select("user_id,latitude,longitude,updated_at").eq("match_id", matchId)
+      ]);
+      if (playersResult.error || locationsResult.error) return;
+      const ownPlayer = playersResult.data.find(player => player.user_id === session.user.id);
+      const locationByUser = new Map(locationsResult.data.map(location => [location.user_id, location]));
+      const nextTargets = playersResult.data.flatMap(player => {
+        if (player.user_id === session.user.id || !player.is_alive || player.team_id === ownPlayer?.team_id) return [];
+        const location = locationByUser.get(player.user_id);
+        if (!location) return [];
+        return [{
+          user_id: player.user_id,
+          team_id: player.team_id,
+          health: player.health,
+          is_alive: player.is_alive,
+          latitude: location.latitude,
+          longitude: location.longitude,
+          updated_at: location.updated_at
+        }];
+      });
+      setOpponents(nextTargets);
+      setSelectedTargetId(current => current && nextTargets.some(target => target.user_id === current) ? current : nextTargets[0]?.user_id ?? null);
+    };
+    void refreshTargets();
+    const channel = supabase.channel("match-targets-" + matchId)
+      .on("postgres_changes", { event: "*", schema: "public", table: "match_players", filter: "match_id=eq." + matchId }, () => void refreshTargets())
+      .on("postgres_changes", { event: "*", schema: "public", table: "player_locations", filter: "match_id=eq." + matchId }, () => void refreshTargets())
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "tag_events", filter: "match_id=eq." + matchId }, () => void refreshTargets())
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [matchId, supabase, session]);
 
   useEffect(() => {
     if (!matchId || !supabase || !session || !navigator.geolocation) return;
@@ -260,6 +311,26 @@ export default function Home() {
     notify("Match started. Zone state is now controlled by the database.");
   };
 
+  const performVirtualTag = async (targetId: string, tagType: "general" | "upper" | "lower" | "head_marker") => {
+    if (!supabase || !session || !matchId || tagging) return;
+    setTagging(true);
+    const { data, error } = await supabase.rpc("apply_virtual_tag", {
+      p_match_id: matchId,
+      p_target_id: targetId,
+      p_tag_type: tagType
+    });
+    setTagging(false);
+    if (error) {
+      notify(error.message);
+      return;
+    }
+    setOpponents(current => current.map(target => target.user_id === targetId
+      ? { ...target, health: data.health, is_alive: !data.eliminated }
+      : target).filter(target => target.is_alive));
+    if (data.eliminated) setSelectedTargetId(null);
+    notify("Virtual tag confirmed · -" + data.damage + " HP · " + data.health + " HP remaining");
+  };
+
   const signIn = async () => {
     if (!supabase) {
       setAuthNotice("Supabase is not configured yet. Follow the setup instructions in README.md.");
@@ -312,7 +383,7 @@ export default function Home() {
     <section className="content-grid">
       <div className="panel">
         <div className="panel-head"><div><div className="panel-title">YOUR ARENA</div><div className="subtle" style={{ marginTop: 3 }}>{locationLabel}</div></div><button className="secondary-btn" onClick={() => setModal("location")}><MapPin size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />SET LOCATION</button></div>
-        <div className="map-wrap"><MapView center={coords} arenaCenter={arenaCenter ?? coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} /></div>
+        <div className="map-wrap"><MapView center={coords} arenaCenter={arenaCenter ?? coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} opponents={opponents} /></div>
         <div className="stats-row">
           <div className="stat"><span>ARENA RADIUS</span><strong>{radius}<em> m</em></strong></div>
           <div className="stat"><span>ROOM MEMBERS</span><strong>{roomId ? roomMembers : "—"}<em>{roomId ? " joined" : " no room"}</em></strong></div>
@@ -360,7 +431,7 @@ export default function Home() {
 
       {modal === "practice" && <><h2>TRAINING GROUNDS</h2><p>Practice is separate from live GPS matchmaking. You can test your device camera and learn the virtual tagging interface without other players.</p><div className="stat"><span>TRAINING DRILL</span><strong>CAMERA + RETICLE <em>• local preview</em></strong></div><div className="modal-actions"><button className="secondary-btn" onClick={() => setModal(null)}>CLOSE</button><button className="primary-btn" style={{ margin: 0 }} onClick={openCamera}>TEST CAMERA</button></div></>}
 
-      {modal === "camera" && <><h2>CAMERA CALIBRATION</h2><p>Camera preview stays on this device. ZoneRush does not record or upload camera footage.</p><div className="camera-preview">{stream && <video id="camera-video" autoPlay playsInline muted style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}</div><div className="modal-actions"><button className="secondary-btn" onClick={closeCamera}>CLOSE CAMERA</button><button className="primary-btn" style={{ margin: 0 }} onClick={() => notify("Camera preview is active. AR avatar tracking is a separate implementation step.")}>CAMERA READY</button></div></>}
+      {modal === "camera" && <><h2>{matchId ? "AR TAGGING VIEW" : "CAMERA CALIBRATION"}</h2><p>{matchId ? "Select a consenting in-match virtual avatar, align the on-screen reticle and send a server-validated virtual tag. No real-person body detection is used." : "Camera preview stays on this device. ZoneRush does not record or upload camera footage."}</p><div className="camera-preview ar-preview">{stream && <video id="camera-video" autoPlay playsInline muted style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}<div className="ar-crosshair"><span /><span /></div>{matchId && <div className="ar-target-badge">{opponents.find(target => target.user_id === selectedTargetId) ? "VIRTUAL TARGET LOCKED" : "NO OPPONENT IN THIS MATCH"}</div>}</div>{matchId && <><div className="target-list">{opponents.map(target => { const distance = coords ? distanceMeters(coords, { lat: target.latitude, lng: target.longitude }) : null; return <button key={target.user_id} className={`target-choice ${selectedTargetId === target.user_id ? "selected" : ""}`} onClick={() => setSelectedTargetId(target.user_id)}><span className="target-avatar">{target.user_id.slice(0, 2).toUpperCase()}</span><span className="target-meta"><strong>PLAYER {target.user_id.slice(0, 5).toUpperCase()}</strong><small>{distance == null ? "DISTANCE UNKNOWN" : Math.round(distance) + "M AWAY"} · {target.health} HP</small></span><span className="target-health">{target.health}</span></button>; })}{opponents.length === 0 && <div className="subtle">No eligible opponent locations received yet. Both players must be in this active match and sharing a fresh GPS fix.</div>}</div><div className="tag-type-grid">{([{ label: "GENERAL · 5 HP", value: "general" }, { label: "LOWER · 10 HP", value: "lower" }, { label: "UPPER · 15 HP", value: "upper" }, { label: "HEAD MARKER · 25 HP", value: "head_marker" }] as const).map(tag => <button key={tag.value} className="tag-type" disabled={!selectedTargetId || tagging} onClick={() => selectedTargetId && void performVirtualTag(selectedTargetId, tag.value)}>{tagging ? "SENDING…" : tag.label}</button>)}</div></>}<div className="modal-actions"><button className="secondary-btn" onClick={closeCamera}>CLOSE CAMERA</button>{!matchId && <button className="primary-btn" style={{ margin: 0 }} onClick={() => notify("Camera preview is active. Start a live match to tag virtual opponents.")}>CAMERA READY</button>}</div></>}
     </div></div>}
     {toast && <div className="toast" role="status">{toast}</div>}
   </main>;
