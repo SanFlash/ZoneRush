@@ -53,7 +53,7 @@ Room creation and joining require a signed-in user. The host must acquire a GPS 
 ## Important limitations
 
 - The map's safe zone is currently a concentric preview; production gameplay needs safe-zone centre randomization and safe-area validation.
-- The camera screen is a local camera viewfinder with a virtual target list. It does not yet perform world-anchored AR avatar tracking, compass-based target alignment or automatic hit-testing; no real-person body detection is used.
+- The camera screen is a local viewfinder with virtual target markers projected from GPS bearing and device compass heading. It does not yet perform world-anchored AR avatar tracking or automatic hit-testing; no real-person body detection is used. If compass access is unavailable, users can still select targets from the list.
 - Match location updates are stored in the database, but the UI does not yet render live opponent avatars or provide a complete tag interaction screen.
 - GPS is not a safety guarantee and can be inaccurate or spoofed. Keep matches in permitted, controlled pedestrian areas; never play while driving or near roads, railways, restricted areas or strangers.
 - OpenFreeMap is used as a no-key map style for development. Check its current service terms and capacity before a public production launch.
