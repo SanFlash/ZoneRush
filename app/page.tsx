@@ -427,7 +427,7 @@ export default function Home() {
     <section className="content-grid">
       <div className="panel">
         <div className="panel-head"><div><div className="panel-title">YOUR ARENA</div><div className="subtle" style={{ marginTop: 3 }}>{locationLabel}</div></div><button className="secondary-btn" onClick={() => setModal("location")}><MapPin size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />SET LOCATION</button></div>
-        <div className="map-wrap"><MapView center={coords} arenaCenter={arenaCenter ?? coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} opponents={opponents} onSelectCenter={point => { setArenaCenter(point); notify("Arena centre selected. It must remain within 2 km of your GPS position."); }} /></div>
+        <div className="map-wrap"><MapView center={coords} arenaCenter={arenaCenter ?? coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} opponents={opponents} onSelectCenter={matchId ? undefined : point => { setArenaCenter(point); notify("Arena centre selected. It must remain within 2 km of your GPS position."); }} /></div>
         <div className="stats-row">
           <div className="stat"><span>ARENA RADIUS</span><strong>{radius}<em> m</em></strong></div>
           <div className="stat"><span>ROOM MEMBERS</span><strong>{roomId ? roomMembers : "—"}<em>{roomId ? " joined" : " no room"}</em></strong></div>
