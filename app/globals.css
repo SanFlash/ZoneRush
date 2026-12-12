@@ -63,3 +63,11 @@ button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:
 .ar-target-marker span{font-size:8px;letter-spacing:.05em;background:rgba(8,14,26,.88);border:1px solid rgba(154,140,255,.5);border-radius:5px;padding:3px 5px;color:#e4dfff}
 .ar-target-marker.active b{border-color:#73f7d4;box-shadow:0 0 18px rgba(115,247,212,.6)}
 .ar-target-marker.active span{border-color:#73f7d4;color:#a7ffe9}
+
+.practice-target-marker{position:absolute;z-index:3;top:24%;left:50%;transform:translateX(-50%);display:grid;justify-items:center;gap:6px;pointer-events:none;color:#d9fff4}
+.practice-target-marker span{font-size:8px;letter-spacing:.16em;background:rgba(7,16,28,.86);border:1px solid rgba(115,247,212,.5);border-radius:6px;padding:5px 8px}
+.practice-target-marker strong{font:800 18px 'Barlow Condensed',sans-serif;text-shadow:0 0 12px rgba(115,247,212,.5)}
+.practice-target-marker i{width:74px;height:74px;border:1px solid rgba(115,247,212,.9);border-radius:50%;box-shadow:0 0 0 10px rgba(115,247,212,.08),inset 0 0 22px rgba(115,247,212,.2);position:relative}
+.practice-target-marker i:before,.practice-target-marker i:after{content:"";position:absolute;background:#73f7d4}
+.practice-target-marker i:before{height:1px;width:96px;left:-12px;top:36px}
+.practice-target-marker i:after{width:1px;height:96px;top:-12px;left:36px}
