@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: "ZoneRush — Own the Zone",
   description: "A real-world arena. A new kind of multiplayer challenge.",
   applicationName: "ZoneRush",
+  icons: { icon: "/favicon.svg", apple: "/favicon.svg" },
   manifest: "/manifest.json",
   appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "ZoneRush" }
 };
