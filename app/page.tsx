@@ -32,6 +32,7 @@ export default function Home() {
   const [toast, setToast] = useState("");
   const [locationLabel, setLocationLabel] = useState("LOCATION NOT SET");
   const [coords, setCoords] = useState<Coordinates | null>(null);
+  const [arenaCenter, setArenaCenter] = useState<Coordinates | null>(null);
   const [radius, setRadius] = useState(500);
   const [safeRadius, setSafeRadius] = useState(290);
   const [zoneStage, setZoneStage] = useState(0);
@@ -82,6 +83,7 @@ export default function Home() {
       const now = Date.now();
       if (now - lastLocationWrite < 4000) return;
       lastLocationWrite = now;
+      setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
       void supabase.from("player_locations").upsert({
         match_id: matchId,
         user_id: session.user.id,
@@ -125,7 +127,9 @@ export default function Home() {
     }
     navigator.geolocation.getCurrentPosition(
       position => {
-        setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
+        const nextPosition = { lat: position.coords.latitude, lng: position.coords.longitude };
+        setCoords(nextPosition);
+        if (!roomId) setArenaCenter(nextPosition);
         setLocationLabel("GPS LOCATION ACQUIRED");
         setModal(null);
         notify("Arena location acquired. The map is centred on your device.");
@@ -184,6 +188,7 @@ export default function Home() {
       notify(error.message);
       return;
     }
+    setArenaCenter(coords);
     setRoomId(data.room_id);
     setRoomCode(data.room_code);
     setRoomMembers(1);
@@ -202,6 +207,14 @@ export default function Home() {
     if (error) {
       notify(error.message);
       return;
+    }
+    const { data: roomDetails } = await supabase.from("game_rooms")
+      .select("center_lat,center_lng,arena_radius_m")
+      .eq("id", data.room_id)
+      .single();
+    if (roomDetails?.center_lat != null && roomDetails?.center_lng != null) {
+      setArenaCenter({ lat: roomDetails.center_lat, lng: roomDetails.center_lng });
+      setRadius(roomDetails.arena_radius_m);
     }
     setRoomId(data.room_id);
     setRoomCode(data.room_code);
@@ -275,7 +288,7 @@ export default function Home() {
     <section className="content-grid">
       <div className="panel">
         <div className="panel-head"><div><div className="panel-title">YOUR ARENA</div><div className="subtle" style={{ marginTop: 3 }}>{locationLabel}</div></div><button className="secondary-btn" onClick={() => setModal("location")}><MapPin size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />SET LOCATION</button></div>
-        <div className="map-wrap"><MapView center={coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} /></div>
+        <div className="map-wrap"><MapView center={coords} arenaCenter={arenaCenter ?? coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} /></div>
         <div className="stats-row">
           <div className="stat"><span>ARENA RADIUS</span><strong>{radius}<em> m</em></strong></div>
           <div className="stat"><span>ROOM MEMBERS</span><strong>{roomId ? roomMembers : "—"}<em>{roomId ? " joined" : " no room"}</em></strong></div>
