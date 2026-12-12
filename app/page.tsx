@@ -32,6 +32,8 @@ export default function Home() {
   const [locationLabel, setLocationLabel] = useState("LOCATION NOT SET");
   const [coords, setCoords] = useState<Coordinates | null>(null);
   const [radius, setRadius] = useState(500);
+  const [safeRadius, setSafeRadius] = useState(290);
+  const [zoneStage, setZoneStage] = useState(0);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
@@ -71,6 +73,40 @@ export default function Home() {
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [supabase, roomId]);
+
+  useEffect(() => {
+    if (!matchId || !supabase || !session || !navigator.geolocation) return;
+    let lastLocationWrite = 0;
+    const watchId = navigator.geolocation.watchPosition(position => {
+      const now = Date.now();
+      if (now - lastLocationWrite < 4000) return;
+      lastLocationWrite = now;
+      void supabase.from("player_locations").upsert({
+        match_id: matchId,
+        user_id: session.user.id,
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy_m: position.coords.accuracy,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "match_id,user_id" });
+    }, () => notify("GPS update paused. Check location permission."), {
+      enableHighAccuracy: true, maximumAge: 2500, timeout: 12000
+    });
+
+    const syncZone = async () => {
+      const { data, error } = await supabase.rpc("sync_match_zone", { p_match_id: matchId });
+      if (!error && data) {
+        setSafeRadius(data.current_zone_radius_m);
+        setZoneStage(data.zone_stage);
+      }
+    };
+    void syncZone();
+    const timer = window.setInterval(() => void syncZone(), 15000);
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      window.clearInterval(timer);
+    };
+  }, [matchId, supabase, session]);
 
   useEffect(() => {
     const video = document.getElementById("camera-video") as HTMLVideoElement | null;
@@ -180,6 +216,8 @@ export default function Home() {
       return;
     }
     setMatchId(data.match_id);
+    setSafeRadius(data.current_zone_radius_m ?? radius);
+    setZoneStage(data.zone_stage ?? 0);
     setRoomStatus("active");
     notify("Match started. Zone state is now controlled by the database.");
   };
@@ -236,11 +274,11 @@ export default function Home() {
     <section className="content-grid">
       <div className="panel">
         <div className="panel-head"><div><div className="panel-title">YOUR ARENA</div><div className="subtle" style={{ marginTop: 3 }}>{locationLabel}</div></div><button className="secondary-btn" onClick={() => setModal("location")}><MapPin size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5 }} />SET LOCATION</button></div>
-        <div className="map-wrap"><MapView center={coords} radius={radius} /></div>
+        <div className="map-wrap"><MapView center={coords} radius={radius} safeRadius={matchId ? safeRadius : radius * 0.58} /></div>
         <div className="stats-row">
           <div className="stat"><span>ARENA RADIUS</span><strong>{radius}<em> m</em></strong></div>
           <div className="stat"><span>ROOM MEMBERS</span><strong>{roomId ? roomMembers : "—"}<em>{roomId ? " joined" : " no room"}</em></strong></div>
-          <div className="stat"><span>ZONE STATUS</span><strong style={{ color: "#73f7d4" }}>{roomStatus === "active" ? "LIVE" : "READY"}</strong></div>
+          <div className="stat"><span>ZONE STATUS</span><strong style={{ color: "#73f7d4" }}>{roomStatus === "active" ? "PHASE " + (zoneStage + 1) : "READY"}</strong></div>
         </div>
       </div>
 
